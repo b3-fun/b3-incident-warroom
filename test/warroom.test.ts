@@ -360,6 +360,20 @@ describe("b3-incident-warroom integration & unit tests", () => {
     assert.equal(cssRes.status, 200);
     assert.equal(cssRes.headers.get("cache-control"), "private, no-cache");
 
+    const kitRes = await fetch(`${appUrl}/b3iq-ui.css`);
+    assert.equal(kitRes.status, 200);
+    assert.match(kitRes.headers.get("content-type") || "", /text\/css/);
+
+    const manropeRes = await fetch(`${appUrl}/manrope.woff2`);
+    assert.equal(manropeRes.status, 200);
+    assert.equal(manropeRes.headers.get("content-type"), "font/woff2");
+    assert.ok((await manropeRes.arrayBuffer()).byteLength > 1000);
+
+    const geistRes = await fetch(`${appUrl}/geist-mono.woff2`);
+    assert.equal(geistRes.status, 200);
+    assert.equal(geistRes.headers.get("content-type"), "font/woff2");
+    assert.ok((await geistRes.arrayBuffer()).byteLength > 1000);
+
     const jsRes = await fetch(`${appUrl}/app.js`);
     assert.equal(jsRes.status, 200);
     assert.equal(jsRes.headers.get("cache-control"), "private, no-cache");

@@ -23,6 +23,11 @@ function readStaticFile(filename: string): string {
   return fs.readFileSync(path.join(PUBLIC_DIR, filename), "utf8");
 }
 
+function readStaticBinary(filename: string): ArrayBuffer {
+  const buf = fs.readFileSync(path.join(PUBLIC_DIR, filename));
+  return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+}
+
 function isValidSeverity(val: unknown): val is IncidentSeverity {
   return val === "SEV1" || val === "SEV2" || val === "SEV3" || val === "SEV4";
 }
@@ -530,6 +535,18 @@ export function createApp(engine: WarRoomEngine): Hono {
     c.header("Content-Type", "text/css; charset=utf-8");
     c.header("Cache-Control", "private, no-cache");
     return c.body(readStaticFile("b3iq-ui.css"));
+  });
+
+  app.get("/manrope.woff2", (c) => {
+    c.header("Content-Type", "font/woff2");
+    c.header("Cache-Control", "private, no-cache");
+    return c.body(readStaticBinary("manrope.woff2"));
+  });
+
+  app.get("/geist-mono.woff2", (c) => {
+    c.header("Content-Type", "font/woff2");
+    c.header("Cache-Control", "private, no-cache");
+    return c.body(readStaticBinary("geist-mono.woff2"));
   });
 
   app.get("/styles.css", (c) => {
