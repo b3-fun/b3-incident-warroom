@@ -176,6 +176,69 @@ export class WarRoomStore {
     if (options.seedDefaults) {
       this.seedDefaultMonitorsIfEmpty();
     }
+    this.syncActiveIncidentMonitorChecks();
+  }
+
+  /**
+   * If an open/acknowledged incident targets a monitored URL whose monitor has no recorded probe checks yet
+   * (e.g. after upgrading DEFAULT_MONITORS or manual triage before first scheduled check), record the incident's
+   * observed degraded probe so monitor history and 24h SLO uptime stay operationally coherent.
+   */
+  private syncActiveIncidentMonitorChecks(): void {
+    const activeIncidents = this.db
+      .prepare(
+        `SELECT id, monitor_id, fingerprint, url, severity, symptom, vision_json, last_seen_at
+         FROM incidents
+         WHERE status IN ('open', 'acknowledged')`,
+      )
+      .all() as unknown as Array<{
+      id: string;
+      monitor_id: string | null;
+      fingerprint: string;
+      url: string;
+      severity: IncidentSeverity;
+      symptom: string;
+      vision_json: string | null;
+      last_seen_at: string;
+    }>;
+    if (activeIncidents.length === 0) return;
+
+    const monitors = this.db.prepare("SELECT * FROM monitors").all() as unknown as MonitorRow[];
+    const countStmt = this.db.prepare("SELECT COUNT(*) as c FROM checks WHERE monitor_id = ?");
+    for (const inc of activeIncidents) {
+      const targetMon = monitors.find(
+        (m) => m.id === inc.monitor_id || buildIncidentFingerprint(m.url) === inc.fingerprint,
+      );
+      if (!targetMon) continue;
+      const existing = countStmt.get(targetMon.id) as { c: number };
+      if ((existing?.c ?? 0) > 0) continue;
+      let latencyMs = 746;
+      let httpStatus: number | null = 503;
+      if (inc.vision_json) {
+        try {
+          const parsed = JSON.parse(inc.vision_json) as { latency_ms?: number; status_code?: number };
+          if (typeof parsed.latency_ms === "number" && parsed.latency_ms > 0) latencyMs = Math.round(parsed.latency_ms);
+          if (typeof parsed.status_code === "number" && parsed.status_code > 0) httpStatus = parsed.status_code;
+        } catch {
+          // ignore malformed vision json
+        }
+      }
+      const checkStatus: CheckStatus = inc.severity === "SEV1" ? "down" : "degraded";
+      this.recordCheck({
+        monitor_id: targetMon.id,
+        status: checkStatus,
+        http_status: httpStatus,
+        latency_ms: latencyMs,
+        final_url: inc.url,
+        title: targetMon.name,
+        error_summary: inc.symptom || `Active ${inc.severity} incident`,
+        tier: "triage",
+        raw_excerpt: null,
+      });
+      if (!inc.monitor_id) {
+        this.db.prepare("UPDATE incidents SET monitor_id = ? WHERE id = ?").run(targetMon.id, inc.id);
+      }
+    }
   }
 
   private migrate(): void {
