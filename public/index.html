@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>B3 Incident War Room — Durable SRE Command Center</title>
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("warroom-theme");
+        var theme = saved === "light" || saved === "dark" ? saved : "dark";
+        document.documentElement.dataset.theme = theme;
+        var meta = document.querySelector('meta[name="color-scheme"]');
+        if (meta) meta.content = theme;
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 28 28" width="24" height="24" fill="none">
+          <rect x="2" y="2" width="24" height="24" rx="4" stroke="currentColor" stroke-width="1.75"/>
+          <path d="M6.5 15.5h4l2.2-5.5 3.1 9.5 2.2-4h3.5" stroke="#2450ff" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"/>
+          <circle cx="6.5" cy="7" r="1.2" fill="currentColor"/>
+          <circle cx="21.5" cy="7" r="1.2" fill="currentColor"/>
+          <circle cx="6.5" cy="21" r="1.2" fill="currentColor"/>
+          <circle cx="21.5" cy="21" r="1.2" fill="currentColor"/>
+        </svg>
+      </div>
+      <div class="brand-copy">
+        <span class="eyebrow">B3IQ DURABLE SRE SERVICE</span>
+        <h1>Incident War Room</h1>
+      </div>
+      <span id="mode-pill" class="pill pill-neutral" title="Runtime gateway connection">B3IQ LIVE</span>
+      <span id="model-pill" class="pill pill-mono">b3iq/default</span>
+    </div>
+
+    <div class="topbar-actions">
+      <div class="shortcut-hints" aria-hidden="true">
+        <kbd>n</kbd> Monitor
+        <kbd>t</kbd> Triage
+        <kbd>r</kbd> Refresh
+      </div>
+      <button type="button" id="refresh-btn" class="btn btn-secondary" title="Refresh monitors and incidents (r)">
+        Refresh
+      </button>
+      <button type="button" id="open-monitor-btn" class="btn btn-secondary" title="Add monitored target (n)">
+        + Add Monitor
+      </button>
+      <button type="button" id="open-triage-btn" class="btn btn-primary" title="Launch automated multi-primitive triage (t)">
+        Run Full Triage
+      </button>
+      <button type="button" id="theme-toggle" class="btn btn-icon" aria-label="Toggle light or dark theme" title="Switch light / dark theme">
+        <span class="theme-label-dark">Light</span>
+        <span class="theme-label-light">Dark</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="kpi-strip" aria-label="Service reliability metrics">
+      <div class="kpi-tile">
+        <div class="kpi-label">Monitors Healthy</div>
+        <div class="kpi-value" id="kpi-monitors">—</div>
+        <div class="kpi-sub" id="kpi-monitors-sub">Loading SQLite targets…</div>
+      </div>
+      <div class="kpi-tile" id="kpi-incidents-tile">
+        <div class="kpi-label">Active Incidents</div>
+        <div class="kpi-value" id="kpi-incidents">—</div>
+        <div class="kpi-sub" id="kpi-incidents-sub">0 open · 0 acked</div>
+      </div>
+      <div class="kpi-tile">
+        <div class="kpi-label">24h SLO Uptime</div>
+        <div class="kpi-value" id="kpi-uptime">—</div>
+        <div class="kpi-sub" id="kpi-uptime-sub">0 checks in last 24h</div>
+      </div>
+      <div class="kpi-tile">
+        <div class="kpi-label">Mean Time to Resolve</div>
+        <div class="kpi-value" id="kpi-mttr">—</div>
+        <div class="kpi-sub" id="kpi-mttr-sub">SQLite durable volume</div>
+      </div>
+    </section>
+
+    <div class="workspace">
+      <aside class="rail-col" aria-label="Monitors and incident ledger">
+        <section class="panel">
+          <div class="panel-header">
+            <div>
+              <span class="eyebrow">SYNTHETIC PROBES</span>
+              <h2>Monitored Targets</h2>
+            </div>
+            <button type="button" id="check-all-btn" class="btn btn-sm btn-secondary">Check All</button>
+          </div>
+          <div id="monitors-list" class="monitors-list">
+            <div class="empty-state">Loading monitors…</div>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <div>
+              <span class="eyebrow">PERSISTENT SQLITE LEDGER</span>
+              <h2>Incident History</h2>
+            </div>
+            <div class="segmented" role="tablist" aria-label="Filter incidents by status">
+              <button type="button" class="seg-btn active" data-filter="all" role="tab" aria-selected="true">All</button>
+              <button type="button" class="seg-btn" data-filter="active" role="tab" aria-selected="false">Active</button>
+              <button type="button" class="seg-btn" data-filter="resolved" role="tab" aria-selected="false">Resolved</button>
+            </div>
+          </div>
+          <div class="search-row">
+            <input type="search" id="incident-search" class="input-compact" placeholder="Filter by host, title, or ID (/)" aria-label="Filter incidents">
+          </div>
+          <div id="incidents-list" class="incidents-list">
+            <div class="empty-state">No incidents recorded yet. Check a target or run a full triage.</div>
+          </div>
+        </section>
+      </aside>
+
+      <section class="warroom-col panel" aria-label="Active incident war room">
+        <div id="warroom-empty" class="warroom-empty">
+          <div class="corner-box">
+            <span class="eyebrow">ZERO EXTERNAL KEYS · FIVE B3IQ PRIMITIVES</span>
+            <h2>Select an incident or launch live triage</h2>
+            <p>
+              Trigger a full war-room triage against any HTTP endpoint to run B3IQ Vision scrape,
+              Render visual screenshot capture, ephemeral Firecracker sandbox forensics,
+              keyless Hacker News outage correlation, and <code>b3iq/default</code> RCA synthesis in one live SSE stream.
+            </p>
+            <div class="empty-actions">
+              <button type="button" id="empty-triage-btn" class="btn btn-primary">Run Full Triage</button>
+              <button type="button" id="empty-monitor-btn" class="btn btn-secondary">+ Add Monitor</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="warroom-active" class="warroom-active" hidden>
+          <div class="inc-header">
+            <div class="inc-title-block">
+              <div class="inc-badges">
+                <span id="inc-sev" class="sev-badge sev-SEV2">SEV2</span>
+                <span id="inc-status" class="pill pill-open">OPEN</span>
+                <span id="inc-occ" class="pill pill-mono" hidden>×1</span>
+                <span id="inc-id" class="mono-muted">inc_…</span>
+              </div>
+              <h2 id="inc-title">Incident Title</h2>
+              <div class="inc-meta">
+                <a id="inc-url" href="#" target="_blank" rel="noopener noreferrer" class="mono-link">https://…</a>
+                <span class="meta-sep">·</span>
+                <span id="inc-timestamps" class="mono-muted">First seen —</span>
+              </div>
+            </div>
+
+            <div class="inc-actions">
+              <button type="button" id="btn-ack" class="btn btn-secondary">Acknowledge</button>
+              <button type="button" id="btn-resolve" class="btn btn-primary">Resolve</button>
+              <button type="button" id="btn-retriage" class="btn btn-secondary">Re-run Triage</button>
+              <a id="btn-export-md" href="#" class="btn btn-secondary" download>Postmortem .md</a>
+              <button type="button" id="btn-export-json" class="btn btn-secondary">JSON</button>
+            </div>
+          </div>
+
+          <div class="pipeline-section" aria-live="polite">
+            <div class="pipeline-header">
+              <span class="eyebrow">AUTOMATED TRIAGE PIPELINE (SSE)</span>
+              <span id="pipeline-state" class="mono-muted">Idle</span>
+            </div>
+            <ol class="pipeline-rail" id="pipeline-rail">
+              <li class="stage-node" data-stage="vision">
+                <span class="stage-dot"></span>
+                <div class="stage-info">
+                  <span class="stage-name">1. Vision Scrape</span>
+                  <span class="stage-detail" data-stage-detail="vision">Waiting</span>
+                </div>
+              </li>
+              <li class="stage-node" data-stage="render">
+                <span class="stage-dot"></span>
+                <div class="stage-info">
+                  <span class="stage-name">2. Render Capture</span>
+                  <span class="stage-detail" data-stage-detail="render">Waiting</span>
+                </div>
+              </li>
+              <li class="stage-node" data-stage="sandbox">
+                <span class="stage-dot"></span>
+                <div class="stage-info">
+                  <span class="stage-name">3. Sandbox Probe</span>
+                  <span class="stage-detail" data-stage-detail="sandbox">Waiting</span>
+                </div>
+              </li>
+              <li class="stage-node" data-stage="hn">
+                <span class="stage-dot"></span>
+                <div class="stage-info">
+                  <span class="stage-name">4. HN Outage Check</span>
+                  <span class="stage-detail" data-stage-detail="hn">Waiting</span>
+                </div>
+              </li>
+              <li class="stage-node" data-stage="rca">
+                <span class="stage-dot"></span>
+                <div class="stage-info">
+                  <span class="stage-name">5. RCA Synthesis</span>
+                  <span class="stage-detail" data-stage-detail="rca">Waiting</span>
+                </div>
+              </li>
+            </ol>
+          </div>
+
+          <div class="detail-tabs-bar">
+            <div class="segmented" role="tablist" aria-label="Incident views">
+              <button type="button" class="seg-btn active" data-tab="rca" role="tab" aria-selected="true">RCA &amp; Runbook</button>
+              <button type="button" class="seg-btn" data-tab="evidence" role="tab" aria-selected="false">Forensic Evidence</button>
+              <button type="button" class="seg-btn" data-tab="timeline" role="tab" aria-selected="false">Timeline &amp; Notes</button>
+            </div>
+            <div class="sev-control">
+              <label for="sev-select" class="mono-muted">Severity</label>
+              <select id="sev-select" class="select-compact">
+                <option value="SEV1">SEV1</option>
+                <option value="SEV2">SEV2</option>
+                <option value="SEV3">SEV3</option>
+                <option value="SEV4">SEV4</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="tab-rca" class="tab-pane"></div>
+          <div id="tab-evidence" class="tab-pane" hidden></div>
+          <div id="tab-timeline" class="tab-pane" hidden></div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- Native Modal Dialog: Add Monitor -->
+  <dialog id="add-monitor-dialog" class="modal-dialog" closedby="any" aria-labelledby="add-monitor-title">
+    <div class="modal-header">
+      <div>
+        <span class="eyebrow">SYNTHETIC MONITOR</span>
+        <h1 id="add-monitor-title">Add Monitored Target</h1>
+      </div>
+      <button type="button" class="btn btn-icon dialog-close" data-close-dialog="add-monitor-dialog" aria-label="Close dialog">✕</button>
+    </div>
+    <form id="add-monitor-form" class="modal-form">
+      <label class="field">
+        <span>Target Name</span>
+        <input type="text" name="name" required autofocus placeholder="e.g. Payments API">
+      </label>
+      <label class="field">
+        <span>Endpoint URL</span>
+        <input type="url" name="url" required placeholder="https://api.example.com/health">
+      </label>
+      <div class="field-row">
+        <label class="field">
+          <span>Expected HTTP Status</span>
+          <input type="number" name="expected_status" value="200" min="100" max="599">
+        </label>
+        <label class="field">
+          <span>SLA Latency Budget (ms)</span>
+          <input type="number" name="sla_ms" value="2500" min="50" max="60000">
+        </label>
+      </div>
+      <label class="field">
+        <span>Expected Body Text (optional)</span>
+        <input type="text" name="expected_text" placeholder="e.g. Operational or &quot;status&quot;:&quot;ok&quot;">
+      </label>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary dialog-close" data-close-dialog="add-monitor-dialog">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Monitor</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Native Modal Dialog: Run Full Triage -->
+  <dialog id="triage-dialog" class="modal-dialog" closedby="any" aria-labelledby="triage-dialog-title">
+    <div class="modal-header">
+      <div>
+        <span class="eyebrow">MULTI-PRIMITIVE TRIAGE</span>
+        <h1 id="triage-dialog-title">Launch Automated War-Room Triage</h1>
+      </div>
+      <button type="button" class="btn btn-icon dialog-close" data-close-dialog="triage-dialog" aria-label="Close dialog">✕</button>
+    </div>
+    <form id="triage-form" class="modal-form">
+      <div id="triage-quick-targets" class="quick-chips"></div>
+      <label class="field">
+        <span>Target URL</span>
+        <input type="url" name="url" id="triage-url-input" required autofocus placeholder="https://status.example.com/">
+      </label>
+      <label class="field">
+        <span>Incident Title (optional)</span>
+        <input type="text" name="title" placeholder="e.g. Checkout returning 502 Bad Gateway">
+      </label>
+      <label class="field">
+        <span>Observed Symptom (optional)</span>
+        <textarea name="symptom" rows="3" placeholder="Describe elevated latency, 5xx spikes, or broken page rendering"></textarea>
+      </label>
+      <label class="checkbox-row">
+        <input type="checkbox" name="force_new">
+        <span>Force new incident (bypass active fingerprint deduplication)</span>
+      </label>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary dialog-close" data-close-dialog="triage-dialog">Cancel</button>
+        <button type="submit" class="btn btn-primary">Start Triage Stream</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Native Modal Dialog: Screenshot Lightbox -->
+  <dialog id="screenshot-dialog" class="modal-dialog modal-wide" closedby="any" aria-labelledby="screenshot-dialog-title">
+    <div class="modal-header">
+      <div>
+        <span class="eyebrow">B3IQ RENDER FORENSIC SNAPSHOT</span>
+        <h1 id="screenshot-dialog-title">Outage Screenshot</h1>
+      </div>
+      <button type="button" class="btn btn-icon dialog-close" data-close-dialog="screenshot-dialog" aria-label="Close dialog">✕</button>
+    </div>
+    <div class="lightbox-body">
+      <img id="lightbox-img" src="" alt="Full resolution forensic outage capture">
+      <div class="lightbox-meta">
+        <span id="lightbox-caption" class="mono-muted"></span>
+        <a id="lightbox-link" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-secondary">Open Artifact</a>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

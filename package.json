@@ -1,0 +1,26 @@
+{
+  "name": "b3-incident-warroom",
+  "version": "1.0.0",
+  "description": "Always-on SRE incident war room with persistent SQLite memory, automated Vision/Render/Sandbox triage, and Hacker News outage correlation on B3IQ.",
+  "type": "module",
+  "private": true,
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "start": "node src/server.ts",
+    "dev": "node --watch src/server.ts",
+    "demo": "DEMO_MODE=1 node src/server.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/warroom.test.ts"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.14.4",
+    "hono": "^4.7.11"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.8.3"
+  }
+}

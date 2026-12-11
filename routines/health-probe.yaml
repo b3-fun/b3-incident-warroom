@@ -1,0 +1,46 @@
+name: health-probe
+description: Scheduled synthetic health probe that scrapes a target endpoint via B3IQ Vision and captures a forensic PNG screenshot via B3IQ Render.
+inputs:
+  type: object
+  required: [url]
+  properties:
+    url:
+      type: string
+      default: "https://www.cloudflarestatus.com/"
+      description: Target HTTP or HTTPS URL to probe
+triggers:
+  - type: cron
+    id: probe_every_15m
+    cron: "0 */15 * * * *"
+    tz: UTC
+    catch_up: skip
+    overlap: skip
+    with:
+      url: "https://www.cloudflarestatus.com/"
+steps:
+  - id: scrape_target
+    name: Scrape target endpoint content and HTTP status
+    uses: vision/scrape@1
+    with:
+      url: "${{ inputs.url }}"
+      formats:
+        - markdown
+        - text
+        - html
+      only_main_content: false
+  - id: capture_screenshot
+    name: Capture forensic outage screenshot
+    uses: render/screenshot@1
+    needs: []
+    with:
+      url: "${{ inputs.url }}"
+      viewport:
+        width: 1280
+        height: 800
+      format: png
+output:
+  url: "${{ inputs.url }}"
+  final_url: "${{ has(steps.scrape_target.outputs.final_url) ? steps.scrape_target.outputs.final_url : inputs.url }}"
+  status_code: "${{ has(steps.scrape_target.outputs.status_code) ? steps.scrape_target.outputs.status_code : 0 }}"
+  title: "${{ has(steps.scrape_target.outputs.metadata) && has(steps.scrape_target.outputs.metadata.title) ? steps.scrape_target.outputs.metadata.title : '' }}"
+  screenshot_url: "${{ steps.capture_screenshot.outputs.artifacts[0].url }}"

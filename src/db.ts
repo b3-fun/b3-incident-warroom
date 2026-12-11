@@ -1,0 +1,860 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { buildIncidentFingerprint, normalizeTargetUrl } from "./analyzer.ts";
+import type {
+  AlertDispatchResult,
+  CheckRecord,
+  CheckStatus,
+  EventKind,
+  HnCorrelationEvidence,
+  IncidentDetail,
+  IncidentEventRecord,
+  IncidentRecord,
+  IncidentSeverity,
+  IncidentStatus,
+  MonitorRecord,
+  MonitorStatus,
+  MonitorWithChecks,
+  OverviewMetrics,
+  RcaSynthesis,
+  RenderScreenshotEvidence,
+  SandboxDiagnosticEvidence,
+  TriageState,
+  VisionScrapeEvidence,
+} from "./types.ts";
+
+interface MonitorRow {
+  id: string;
+  name: string;
+  url: string;
+  expected_status: number;
+  expected_text: string | null;
+  sla_ms: number;
+  enabled: number;
+  created_at: string;
+  updated_at: string;
+  last_checked_at: string | null;
+  last_status: MonitorStatus;
+  last_http_status: number | null;
+  last_latency_ms: number | null;
+}
+
+interface CheckRow {
+  id: string;
+  monitor_id: string;
+  status: CheckStatus;
+  http_status: number | null;
+  latency_ms: number;
+  final_url: string | null;
+  title: string | null;
+  error_summary: string | null;
+  tier: string | null;
+  raw_excerpt: string | null;
+  checked_at: string;
+}
+
+interface IncidentRow {
+  id: string;
+  monitor_id: string | null;
+  fingerprint: string;
+  url: string;
+  title: string;
+  symptom: string;
+  severity: IncidentSeverity;
+  status: IncidentStatus;
+  triage_state: TriageState;
+  occurrence_count: number;
+  first_seen_at: string;
+  last_seen_at: string;
+  acknowledged_at: string | null;
+  resolved_at: string | null;
+  vision_json: string | null;
+  screenshot_json: string | null;
+  sandbox_json: string | null;
+  hn_json: string | null;
+  rca_json: string | null;
+  alert_json: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface IncidentEventRow {
+  id: number;
+  incident_id: string;
+  stage: string;
+  kind: EventKind;
+  title: string;
+  detail: string;
+  data_json: string | null;
+  created_at: string;
+}
+
+function makeId(prefix: string): string {
+  return `${prefix}_${crypto.randomBytes(6).toString("hex")}`;
+}
+
+function safeJsonParse<T>(raw: string | null): T | null {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+const DEFAULT_MONITORS: Array<{
+  name: string;
+  url: string;
+  expected_status: number;
+  expected_text: string | null;
+  sla_ms: number;
+}> = [
+  {
+    name: "Cloudflare Status",
+    url: "https://www.cloudflarestatus.com/",
+    expected_status: 200,
+    expected_text: "Cloudflare",
+    sla_ms: 2500,
+  },
+  {
+    name: "GitHub Status",
+    url: "https://www.githubstatus.com/",
+    expected_status: 200,
+    expected_text: "GitHub",
+    sla_ms: 2500,
+  },
+  {
+    name: "B3IQ Portal",
+    url: "https://b3iq.org/",
+    expected_status: 200,
+    expected_text: "B3IQ",
+    sla_ms: 2500,
+  },
+];
+
+export class WarRoomStore {
+  private readonly db: DatabaseSync;
+  private closed = false;
+
+  constructor(dbPath: string, options: { seedDefaults?: boolean } = {}) {
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    this.db = new DatabaseSync(dbPath);
+    this.db.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA synchronous = NORMAL;
+      PRAGMA foreign_keys = ON;
+      PRAGMA busy_timeout = 5000;
+    `);
+    this.migrate();
+    if (options.seedDefaults) {
+      this.seedDefaultMonitorsIfEmpty();
+    }
+  }
+
+  private migrate(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS monitors (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        url TEXT NOT NULL,
+        expected_status INTEGER NOT NULL DEFAULT 200,
+        expected_text TEXT,
+        sla_ms INTEGER NOT NULL DEFAULT 2500,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        last_checked_at TEXT,
+        last_status TEXT NOT NULL DEFAULT 'unknown',
+        last_http_status INTEGER,
+        last_latency_ms REAL
+      );
+
+      CREATE TABLE IF NOT EXISTS checks (
+        id TEXT PRIMARY KEY,
+        monitor_id TEXT NOT NULL REFERENCES monitors(id) ON DELETE CASCADE,
+        status TEXT NOT NULL,
+        http_status INTEGER,
+        latency_ms REAL NOT NULL,
+        final_url TEXT,
+        title TEXT,
+        error_summary TEXT,
+        tier TEXT,
+        raw_excerpt TEXT,
+        checked_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_checks_monitor_time ON checks(monitor_id, checked_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_checks_time ON checks(checked_at DESC);
+
+      CREATE TABLE IF NOT EXISTS incidents (
+        id TEXT PRIMARY KEY,
+        monitor_id TEXT REFERENCES monitors(id) ON DELETE SET NULL,
+        fingerprint TEXT NOT NULL,
+        url TEXT NOT NULL,
+        title TEXT NOT NULL,
+        symptom TEXT NOT NULL DEFAULT '',
+        severity TEXT NOT NULL DEFAULT 'SEV2',
+        status TEXT NOT NULL DEFAULT 'open',
+        triage_state TEXT NOT NULL DEFAULT 'pending',
+        occurrence_count INTEGER NOT NULL DEFAULT 1,
+        first_seen_at TEXT NOT NULL,
+        last_seen_at TEXT NOT NULL,
+        acknowledged_at TEXT,
+        resolved_at TEXT,
+        vision_json TEXT,
+        screenshot_json TEXT,
+        sandbox_json TEXT,
+        hn_json TEXT,
+        rca_json TEXT,
+        alert_json TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_incidents_fingerprint_status ON incidents(fingerprint, status);
+      CREATE INDEX IF NOT EXISTS idx_incidents_updated ON incidents(updated_at DESC);
+
+      CREATE TABLE IF NOT EXISTS incident_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+        stage TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        title TEXT NOT NULL,
+        detail TEXT NOT NULL DEFAULT '',
+        data_json TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_incident_events_inc ON incident_events(incident_id, id ASC);
+    `);
+  }
+
+  private seedDefaultMonitorsIfEmpty(): void {
+    const countRow = this.db.prepare("SELECT COUNT(*) as count FROM monitors").get() as { count: number };
+    if (countRow.count > 0) return;
+    for (const preset of DEFAULT_MONITORS) {
+      this.createMonitor(preset);
+    }
+  }
+
+  ping(): boolean {
+    if (this.closed) return false;
+    const row = this.db.prepare("SELECT 1 as ok").get() as { ok: number } | undefined;
+    return row?.ok === 1;
+  }
+
+  close(): void {
+    if (!this.closed) {
+      this.closed = true;
+      this.db.close();
+    }
+  }
+
+  private mapMonitor(row: MonitorRow): MonitorRecord {
+    return {
+      id: row.id,
+      name: row.name,
+      url: row.url,
+      expected_status: row.expected_status,
+      expected_text: row.expected_text,
+      sla_ms: row.sla_ms,
+      enabled: row.enabled === 1,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+      last_checked_at: row.last_checked_at,
+      last_status: row.last_status,
+      last_http_status: row.last_http_status,
+      last_latency_ms: row.last_latency_ms,
+    };
+  }
+
+  private mapCheck(row: CheckRow): CheckRecord {
+    return {
+      id: row.id,
+      monitor_id: row.monitor_id,
+      status: row.status,
+      http_status: row.http_status,
+      latency_ms: row.latency_ms,
+      final_url: row.final_url,
+      title: row.title,
+      error_summary: row.error_summary,
+      tier: row.tier,
+      raw_excerpt: row.raw_excerpt,
+      checked_at: row.checked_at,
+    };
+  }
+
+  private mapIncident(row: IncidentRow): IncidentRecord {
+    return {
+      id: row.id,
+      monitor_id: row.monitor_id,
+      fingerprint: row.fingerprint,
+      url: row.url,
+      title: row.title,
+      symptom: row.symptom,
+      severity: row.severity,
+      status: row.status,
+      triage_state: row.triage_state,
+      occurrence_count: row.occurrence_count,
+      first_seen_at: row.first_seen_at,
+      last_seen_at: row.last_seen_at,
+      acknowledged_at: row.acknowledged_at,
+      resolved_at: row.resolved_at,
+      vision: safeJsonParse<VisionScrapeEvidence>(row.vision_json),
+      screenshot: safeJsonParse<RenderScreenshotEvidence>(row.screenshot_json),
+      sandbox: safeJsonParse<SandboxDiagnosticEvidence>(row.sandbox_json),
+      hn: safeJsonParse<HnCorrelationEvidence>(row.hn_json),
+      rca: safeJsonParse<RcaSynthesis>(row.rca_json),
+      alert: safeJsonParse<AlertDispatchResult>(row.alert_json),
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+    };
+  }
+
+  private mapEvent(row: IncidentEventRow): IncidentEventRecord {
+    return {
+      id: row.id,
+      incident_id: row.incident_id,
+      stage: row.stage,
+      kind: row.kind,
+      title: row.title,
+      detail: row.detail,
+      data: safeJsonParse<Record<string, unknown>>(row.data_json),
+      created_at: row.created_at,
+    };
+  }
+
+  createMonitor(input: {
+    name: string;
+    url: string;
+    expected_status?: number;
+    expected_text?: string | null;
+    sla_ms?: number;
+  }): MonitorRecord {
+    const cleanUrl = normalizeTargetUrl(input.url);
+    const name = input.name.trim() || new URL(cleanUrl).hostname;
+    const expectedStatus =
+      typeof input.expected_status === "number" && input.expected_status >= 100 && input.expected_status <= 599
+        ? Math.round(input.expected_status)
+        : 200;
+    const expectedText = input.expected_text?.trim() ? input.expected_text.trim() : null;
+    const slaMs =
+      typeof input.sla_ms === "number" && input.sla_ms >= 50 && input.sla_ms <= 60000
+        ? Math.round(input.sla_ms)
+        : 2500;
+
+    const now = new Date().toISOString();
+    const id = makeId("mon");
+    this.db
+      .prepare(
+        `INSERT INTO monitors (id, name, url, expected_status, expected_text, sla_ms, enabled, created_at, updated_at, last_status)
+         VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, 'unknown')`,
+      )
+      .run(id, name, cleanUrl, expectedStatus, expectedText, slaMs, now, now);
+
+    return this.getMonitor(id)!;
+  }
+
+  getMonitor(id: string): MonitorRecord | null {
+    const row = this.db.prepare("SELECT * FROM monitors WHERE id = ?").get(id) as unknown as MonitorRow | undefined;
+    return row ? this.mapMonitor(row) : null;
+  }
+
+  listMonitorsWithChecks(limitPerMonitor = 20): MonitorWithChecks[] {
+    const rows = this.db
+      .prepare("SELECT * FROM monitors ORDER BY created_at ASC")
+      .all() as unknown as MonitorRow[];
+
+    const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const recentStmt = this.db.prepare(
+      "SELECT * FROM checks WHERE monitor_id = ? ORDER BY checked_at DESC LIMIT ?",
+    );
+    const uptimeStmt = this.db.prepare(
+      `SELECT COUNT(*) as total,
+              SUM(CASE WHEN status = 'healthy' THEN 1 ELSE 0 END) as healthy
+       FROM checks
+       WHERE monitor_id = ? AND checked_at >= ?`,
+    );
+
+    return rows.map((row) => {
+      const monitor = this.mapMonitor(row);
+      const checks = (recentStmt.all(monitor.id, limitPerMonitor) as unknown as CheckRow[])
+        .map((c) => this.mapCheck(c))
+        .reverse();
+      const up = uptimeStmt.get(monitor.id, since24h) as { total: number; healthy: number | null };
+      const uptime24h =
+        up.total > 0 ? Number((((up.healthy ?? 0) / up.total) * 100).toFixed(2)) : null;
+      return {
+        ...monitor,
+        recent_checks: checks,
+        uptime_24h_pct: uptime24h,
+      };
+    });
+  }
+
+  deleteMonitor(id: string): boolean {
+    const res = this.db.prepare("DELETE FROM monitors WHERE id = ?").run(id);
+    return Number(res.changes) > 0;
+  }
+
+  recordCheck(input: {
+    monitor_id: string;
+    status: CheckStatus;
+    http_status: number | null;
+    latency_ms: number;
+    final_url: string | null;
+    title: string | null;
+    error_summary: string | null;
+    tier: string | null;
+    raw_excerpt: string | null;
+  }): CheckRecord {
+    const id = makeId("chk");
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO checks (id, monitor_id, status, http_status, latency_ms, final_url, title, error_summary, tier, raw_excerpt, checked_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        input.monitor_id,
+        input.status,
+        input.http_status,
+        Math.round(input.latency_ms),
+        input.final_url,
+        input.title,
+        input.error_summary,
+        input.tier,
+        input.raw_excerpt,
+        now,
+      );
+
+    this.db
+      .prepare(
+        `UPDATE monitors
+         SET last_checked_at = ?, last_status = ?, last_http_status = ?, last_latency_ms = ?, updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(now, input.status, input.http_status, Math.round(input.latency_ms), now, input.monitor_id);
+
+    const row = this.db.prepare("SELECT * FROM checks WHERE id = ?").get(id) as unknown as CheckRow;
+    return this.mapCheck(row);
+  }
+
+  findActiveIncidentByFingerprint(fingerprint: string): IncidentRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT * FROM incidents
+         WHERE fingerprint = ? AND status IN ('open', 'acknowledged')
+         ORDER BY created_at DESC LIMIT 1`,
+      )
+      .get(fingerprint) as unknown as IncidentRow | undefined;
+    return row ? this.mapIncident(row) : null;
+  }
+
+  openOrDeduplicateIncident(input: {
+    monitor_id?: string | null;
+    url: string;
+    title?: string;
+    symptom?: string;
+    severity?: IncidentSeverity;
+    triage_state?: TriageState;
+    forceNew?: boolean;
+  }): { incident: IncidentRecord; deduplicated: boolean } {
+    const cleanUrl = normalizeTargetUrl(input.url);
+    const fingerprint = buildIncidentFingerprint(cleanUrl);
+    const now = new Date().toISOString();
+
+    if (!input.forceNew) {
+      const existing = this.findActiveIncidentByFingerprint(fingerprint);
+      if (existing) {
+        const severityOrder: Record<IncidentSeverity, number> = {
+          SEV1: 1,
+          SEV2: 2,
+          SEV3: 3,
+          SEV4: 4,
+        };
+        const nextSeverity =
+          input.severity && severityOrder[input.severity] < severityOrder[existing.severity]
+            ? input.severity
+            : existing.severity;
+
+        this.db
+          .prepare(
+            `UPDATE incidents
+             SET occurrence_count = occurrence_count + 1,
+                 last_seen_at = ?,
+                 severity = ?,
+                 symptom = CASE WHEN ? != '' THEN ? ELSE symptom END,
+                 triage_state = COALESCE(?, triage_state),
+                 updated_at = ?
+             WHERE id = ?`,
+          )
+          .run(
+            now,
+            nextSeverity,
+            input.symptom?.trim() ?? "",
+            input.symptom?.trim() ?? "",
+            input.triage_state ?? null,
+            now,
+            existing.id,
+          );
+
+        const updated = this.getIncident(existing.id)!;
+        this.appendIncidentEvent({
+          incident_id: updated.id,
+          stage: "dedup",
+          kind: "warning",
+          title: `Recurrence #${updated.occurrence_count} deduplicated into active incident`,
+          detail: input.symptom?.trim() || `Repeated failure signal on ${fingerprint}`,
+          data: { occurrence_count: updated.occurrence_count, fingerprint },
+        });
+        return { incident: updated, deduplicated: true };
+      }
+    }
+
+    const id = makeId("inc");
+    const hostname = new URL(cleanUrl).hostname;
+    const title = input.title?.trim() || `Incident on ${hostname}`;
+    const symptom = input.symptom?.trim() || "Degradation or availability anomaly detected";
+    const severity = input.severity ?? "SEV2";
+    const triageState = input.triage_state ?? "pending";
+
+    this.db
+      .prepare(
+        `INSERT INTO incidents (
+           id, monitor_id, fingerprint, url, title, symptom, severity, status, triage_state,
+           occurrence_count, first_seen_at, last_seen_at, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, 1, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        input.monitor_id ?? null,
+        fingerprint,
+        cleanUrl,
+        title,
+        symptom,
+        severity,
+        triageState,
+        now,
+        now,
+        now,
+        now,
+      );
+
+    const created = this.getIncident(id)!;
+    this.appendIncidentEvent({
+      incident_id: id,
+      stage: "incident",
+      kind: "status",
+      title: `Incident opened (${severity})`,
+      detail: symptom,
+      data: { url: cleanUrl, fingerprint, severity },
+    });
+    return { incident: created, deduplicated: false };
+  }
+
+  getIncident(id: string): IncidentRecord | null {
+    const row = this.db.prepare("SELECT * FROM incidents WHERE id = ?").get(id) as unknown as IncidentRow | undefined;
+    return row ? this.mapIncident(row) : null;
+  }
+
+  getIncidentDetail(id: string): IncidentDetail | null {
+    const incident = this.getIncident(id);
+    if (!incident) return null;
+    const events = this.listIncidentEvents(id);
+    return { ...incident, events };
+  }
+
+  listIncidents(statusFilter?: string, limit = 100): IncidentRecord[] {
+    let rows: IncidentRow[];
+    if (statusFilter === "active") {
+      rows = this.db
+        .prepare(
+          `SELECT * FROM incidents
+           WHERE status IN ('open', 'acknowledged')
+           ORDER BY updated_at DESC LIMIT ?`,
+        )
+        .all(limit) as unknown as IncidentRow[];
+    } else if (statusFilter === "open" || statusFilter === "acknowledged" || statusFilter === "resolved") {
+      rows = this.db
+        .prepare("SELECT * FROM incidents WHERE status = ? ORDER BY updated_at DESC LIMIT ?")
+        .all(statusFilter, limit) as unknown as IncidentRow[];
+    } else {
+      rows = this.db
+        .prepare("SELECT * FROM incidents ORDER BY updated_at DESC LIMIT ?")
+        .all(limit) as unknown as IncidentRow[];
+    }
+    return rows.map((row) => this.mapIncident(row));
+  }
+
+  listIncidentEvents(incidentId: string): IncidentEventRecord[] {
+    const rows = this.db
+      .prepare("SELECT * FROM incident_events WHERE incident_id = ? ORDER BY id ASC")
+      .all(incidentId) as unknown as IncidentEventRow[];
+    return rows.map((r) => this.mapEvent(r));
+  }
+
+  appendIncidentEvent(input: {
+    incident_id: string;
+    stage: string;
+    kind: EventKind;
+    title: string;
+    detail?: string;
+    data?: Record<string, unknown> | null;
+  }): IncidentEventRecord {
+    const now = new Date().toISOString();
+    const res = this.db
+      .prepare(
+        `INSERT INTO incident_events (incident_id, stage, kind, title, detail, data_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.incident_id,
+        input.stage,
+        input.kind,
+        input.title,
+        input.detail ?? "",
+        input.data ? JSON.stringify(input.data) : null,
+        now,
+      );
+    const id = Number(res.lastInsertRowid);
+    const row = this.db.prepare("SELECT * FROM incident_events WHERE id = ?").get(id) as unknown as IncidentEventRow;
+    return this.mapEvent(row);
+  }
+
+  updateIncidentTriage(
+    id: string,
+    patch: {
+      triage_state?: TriageState;
+      severity?: IncidentSeverity;
+      title?: string;
+      vision?: VisionScrapeEvidence | null;
+      screenshot?: RenderScreenshotEvidence | null;
+      sandbox?: SandboxDiagnosticEvidence | null;
+      hn?: HnCorrelationEvidence | null;
+      rca?: RcaSynthesis | null;
+      alert?: AlertDispatchResult | null;
+    },
+  ): IncidentRecord | null {
+    const existing = this.getIncident(id);
+    if (!existing) return null;
+    const now = new Date().toISOString();
+
+    this.db
+      .prepare(
+        `UPDATE incidents
+         SET triage_state = ?,
+             severity = ?,
+             title = ?,
+             vision_json = ?,
+             screenshot_json = ?,
+             sandbox_json = ?,
+             hn_json = ?,
+             rca_json = ?,
+             alert_json = ?,
+             updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(
+        patch.triage_state ?? existing.triage_state,
+        patch.severity ?? existing.severity,
+        patch.title ?? existing.title,
+        patch.vision !== undefined ? JSON.stringify(patch.vision) : existing.vision ? JSON.stringify(existing.vision) : null,
+        patch.screenshot !== undefined
+          ? JSON.stringify(patch.screenshot)
+          : existing.screenshot
+            ? JSON.stringify(existing.screenshot)
+            : null,
+        patch.sandbox !== undefined
+          ? JSON.stringify(patch.sandbox)
+          : existing.sandbox
+            ? JSON.stringify(existing.sandbox)
+            : null,
+        patch.hn !== undefined ? JSON.stringify(patch.hn) : existing.hn ? JSON.stringify(existing.hn) : null,
+        patch.rca !== undefined ? JSON.stringify(patch.rca) : existing.rca ? JSON.stringify(existing.rca) : null,
+        patch.alert !== undefined ? JSON.stringify(patch.alert) : existing.alert ? JSON.stringify(existing.alert) : null,
+        now,
+        id,
+      );
+
+    return this.getIncident(id);
+  }
+
+  patchIncidentLifecycle(
+    id: string,
+    patch: {
+      action?: "acknowledge" | "resolve" | "reopen";
+      severity?: IncidentSeverity;
+      note?: string;
+      author?: string;
+    },
+  ): IncidentDetail | null {
+    const existing = this.getIncident(id);
+    if (!existing) return null;
+
+    const now = new Date().toISOString();
+    let status: IncidentStatus = existing.status;
+    let ackAt = existing.acknowledged_at;
+    let resAt = existing.resolved_at;
+    const severity: IncidentSeverity = patch.severity ?? existing.severity;
+
+    if (patch.action === "acknowledge") {
+      status = "acknowledged";
+      ackAt = ackAt ?? now;
+    } else if (patch.action === "resolve") {
+      status = "resolved";
+      ackAt = ackAt ?? now;
+      resAt = now;
+    } else if (patch.action === "reopen") {
+      status = "open";
+      resAt = null;
+    }
+
+    this.db
+      .prepare(
+        `UPDATE incidents
+         SET status = ?, severity = ?, acknowledged_at = ?, resolved_at = ?, updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(status, severity, ackAt, resAt, now, id);
+
+    const author = patch.author?.trim() || "on-call";
+
+    if (patch.action) {
+      const actionLabels: Record<NonNullable<typeof patch.action>, string> = {
+        acknowledge: `Incident acknowledged by ${author}`,
+        resolve: `Incident resolved by ${author}`,
+        reopen: `Incident reopened by ${author}`,
+      };
+      this.appendIncidentEvent({
+        incident_id: id,
+        stage: "lifecycle",
+        kind: "status",
+        title: actionLabels[patch.action],
+        detail: patch.note?.trim() || `Status changed to ${status.toUpperCase()}`,
+        data: { status, author },
+      });
+    } else if (patch.severity && patch.severity !== existing.severity) {
+      this.appendIncidentEvent({
+        incident_id: id,
+        stage: "lifecycle",
+        kind: "status",
+        title: `Severity updated from ${existing.severity} to ${severity}`,
+        detail: `Updated by ${author}`,
+        data: { previous: existing.severity, severity, author },
+      });
+    }
+
+    if (patch.note?.trim() && !patch.action) {
+      this.appendIncidentEvent({
+        incident_id: id,
+        stage: "operator",
+        kind: "note",
+        title: `Note from ${author}`,
+        detail: patch.note.trim(),
+        data: { author },
+      });
+    }
+
+    return this.getIncidentDetail(id);
+  }
+
+  getOverviewMetrics(runtime: {
+    mode: "live" | "demo";
+    model: string;
+    alertsConfigured: boolean;
+  }): OverviewMetrics {
+    const monStats = this.db
+      .prepare(
+        `SELECT
+           COUNT(*) as total,
+           SUM(CASE WHEN last_status = 'healthy' THEN 1 ELSE 0 END) as healthy,
+           SUM(CASE WHEN last_status = 'degraded' THEN 1 ELSE 0 END) as degraded,
+           SUM(CASE WHEN last_status = 'down' THEN 1 ELSE 0 END) as down,
+           SUM(CASE WHEN last_status = 'unknown' THEN 1 ELSE 0 END) as unknown
+         FROM monitors`,
+      )
+      .get() as {
+      total: number;
+      healthy: number | null;
+      degraded: number | null;
+      down: number | null;
+      unknown: number | null;
+    };
+
+    const incStats = this.db
+      .prepare(
+        `SELECT
+           SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) as open_count,
+           SUM(CASE WHEN status = 'acknowledged' THEN 1 ELSE 0 END) as ack_count,
+           SUM(CASE WHEN status = 'resolved' THEN 1 ELSE 0 END) as resolved_count
+         FROM incidents`,
+      )
+      .get() as {
+      open_count: number | null;
+      ack_count: number | null;
+      resolved_count: number | null;
+    };
+
+    const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const checkStats = this.db
+      .prepare(
+        `SELECT COUNT(*) as total,
+                SUM(CASE WHEN status = 'healthy' THEN 1 ELSE 0 END) as healthy
+         FROM checks
+         WHERE checked_at >= ?`,
+      )
+      .get(since24h) as { total: number; healthy: number | null };
+
+    const resolvedRows = this.db
+      .prepare(
+        `SELECT created_at, resolved_at FROM incidents
+         WHERE status = 'resolved' AND resolved_at IS NOT NULL`,
+      )
+      .all() as unknown as Array<{ created_at: string; resolved_at: string }>;
+
+    let mttrSeconds: number | null = null;
+    if (resolvedRows.length > 0) {
+      let sumSec = 0;
+      let valid = 0;
+      for (const r of resolvedRows) {
+        const diff = (Date.parse(r.resolved_at) - Date.parse(r.created_at)) / 1000;
+        if (Number.isFinite(diff) && diff >= 0) {
+          sumSec += diff;
+          valid++;
+        }
+      }
+      if (valid > 0) {
+        mttrSeconds = Math.round(sumSec / valid);
+      }
+    }
+
+    const openCount = incStats.open_count ?? 0;
+    const ackCount = incStats.ack_count ?? 0;
+    const resolvedCount = incStats.resolved_count ?? 0;
+
+    return {
+      monitors_total: monStats.total,
+      monitors_healthy: monStats.healthy ?? 0,
+      monitors_degraded: monStats.degraded ?? 0,
+      monitors_down: monStats.down ?? 0,
+      monitors_unknown: monStats.unknown ?? 0,
+      active_incidents: openCount + ackCount,
+      open_incidents: openCount,
+      acknowledged_incidents: ackCount,
+      resolved_incidents: resolvedCount,
+      uptime_24h_pct:
+        checkStats.total > 0
+          ? Number((((checkStats.healthy ?? 0) / checkStats.total) * 100).toFixed(2))
+          : null,
+      checks_24h: checkStats.total,
+      mttr_seconds: mttrSeconds,
+      mode: runtime.mode,
+      model: runtime.model,
+      alerts_configured: runtime.alertsConfigured,
+    };
+  }
+}

@@ -1,0 +1,85 @@
+version: 1
+name: b3-incident-warroom
+description: Always-on SRE incident war room with persistent SQLite memory, automated Vision/Render/Sandbox triage, Hacker News outage correlation, and zero external keys.
+
+infer:
+  models:
+    - id: b3iq/default
+      kind: chat
+
+actions:
+  packs:
+    - id: io.b3os/hacker-news
+
+routines:
+  - file: routines/health-probe.yaml
+
+sandboxes:
+  - name: probe
+    template: base
+    vcpu: 1
+    memory_mib: 512
+
+volumes:
+  warroom:
+    size_gib: 2
+    description: SQLite monitors, uptime checks, incidents, and durable RCA timelines
+
+services:
+  - name: warroom
+    description: Always-on SRE Incident War Room UI, durable SQLite ledger, SSE multi-primitive triage engine, and postmortem exporter.
+    build:
+      template: base
+      lockfiles: [package.json, package-lock.json]
+      install: npm ci --omit=dev --no-audit --no-fund
+      egress:
+        mode: allowlist
+        allow: [registry.npmjs.org]
+    command: [node, src/server.ts]
+    mounts:
+      - volume: warroom
+        path: /data
+    env:
+      DATA_DIR: /data
+      B3IQ_MODEL: b3iq/default
+      PORT: "8000"
+    ports:
+      - port: 8000
+        access: public
+    readiness:
+      http:
+        port: 8000
+        path: /healthz
+      timeout_s: 120
+    vcpu: 2
+    memory_mib: 2048
+    uses:
+      - model/b3iq/default
+      - vision
+      - render
+      - pack/io.b3os/hacker-news
+      - routine/health-probe
+      - sandbox/probe
+    grant:
+      spend_cap_usd: 25
+    egress:
+      mode: deny
+    restart: on-failure
+    drain_s: 30
+
+evals:
+  - name: rca-triage
+    description: Verifies SLA degradation checks, incident deduplication fingerprinting, Hacker News outage signal scoring, diagnostic payload analysis, and postmortem Markdown export.
+    service: warroom
+    cases: evals/cases.jsonl
+    call:
+      port: 8000
+      method: POST
+      path: /api/eval
+    scorers:
+      - name: eval-ok
+        field: $.ok
+        equals: true
+      - name: expected-summary
+        field: $.summary
+        contains: $.expected.contains

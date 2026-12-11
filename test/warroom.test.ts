@@ -1,0 +1,679 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { after, before, describe, it } from "node:test";
+import { serve } from "@hono/node-server";
+import { buildSandboxProbeScript } from "../src/analyzer.ts";
+import { createApp } from "../src/app.ts";
+import { B3iqClient } from "../src/b3iq.ts";
+import { loadConfig, type WarRoomConfig } from "../src/config.ts";
+import { WarRoomStore } from "../src/db.ts";
+import { WarRoomEngine } from "../src/warroom.ts";
+
+interface MockB3iqState {
+  scrapeMode: "healthy" | "outage_502";
+  failSandboxExec: boolean;
+  calls: Array<{ method: string; path: string; auth: string | undefined; body: unknown }>;
+  createdSandboxes: string[];
+  deletedSandboxes: string[];
+}
+
+function startMockB3iqServer(): Promise<{
+  url: string;
+  state: MockB3iqState;
+  close: () => Promise<void>;
+}> {
+  const state: MockB3iqState = {
+    scrapeMode: "healthy",
+    failSandboxExec: false,
+    calls: [],
+    createdSandboxes: [],
+    deletedSandboxes: [],
+  };
+
+  let sbxSeq = 0;
+
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      const raw = Buffer.concat(chunks).toString("utf8");
+      let body: Record<string, unknown> = {};
+      if (raw.trim()) {
+        try {
+          body = JSON.parse(raw) as Record<string, unknown>;
+        } catch {
+          body = {};
+        }
+      }
+
+      const method = req.method || "GET";
+      const reqPath = req.url || "/";
+      state.calls.push({
+        method,
+        path: reqPath,
+        auth: req.headers.authorization,
+        body,
+      });
+
+      const send = (status: number, payload: unknown) => {
+        res.writeHead(status, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(payload));
+      };
+
+      if (method === "POST" && reqPath === "/v1/vision/scrape") {
+        const targetUrl = String(body.url || "https://example.com/");
+        if (state.scrapeMode === "outage_502") {
+          return send(200, {
+            object: "scrape",
+            url: targetUrl,
+            final_url: targetUrl,
+            status_code: 502,
+            content_type: "text/html; charset=utf-8",
+            tier: "browser",
+            cache: "miss",
+            metadata: { title: "502 Bad Gateway | Cloudflare" },
+            markdown: "# 502 Bad Gateway\nCloudflare Ray ID: 9a8b7c6d5e4f3210-SJC",
+            text: "502 Bad Gateway Cloudflare Ray ID: 9a8b7c6d5e4f3210-SJC",
+            html: "<html><head><title>502 Bad Gateway</title></head><body>Cloudflare Ray ID: 9a8b7c6d5e4f3210-SJC</body></html>",
+            warnings: [],
+            timing: { total_ms: 480 },
+          });
+        }
+        return send(200, {
+          object: "scrape",
+          url: targetUrl,
+          final_url: targetUrl,
+          status_code: 200,
+          content_type: "text/html; charset=utf-8",
+          tier: "fetch",
+          cache: "miss",
+          metadata: { title: "Payments API — Operational" },
+          markdown: "# Payments API\nAll systems operational",
+          text: "Payments API All systems operational",
+          html: "<html><body>All systems operational</body></html>",
+          warnings: [],
+          timing: { total_ms: 145 },
+        });
+      }
+
+      if (method === "POST" && reqPath === "/v1/render/screenshots") {
+        const targetUrl = String(body.url || "https://example.com/");
+        return send(200, {
+          id: "shot_01test00000000000000000001",
+          object: "screenshot",
+          status: "succeeded",
+          source: { url: targetUrl },
+          status_code: state.scrapeMode === "outage_502" ? 502 : 200,
+          final_url: targetUrl,
+          width: 1280,
+          height: 800,
+          format: "png",
+          artifacts: [
+            {
+              id: "art_01test00000000000000000001",
+              object: "artifact",
+              kind: "image",
+              content_type: "image/png",
+              width: 1280,
+              height: 800,
+              url: "https://usercontent.b3os.org/a/art_01test/outage.png?sig=mock",
+            },
+          ],
+          created_at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 86400000).toISOString(),
+          timing: { total_ms: 310 },
+          metadata: {},
+        });
+      }
+
+      if (method === "POST" && reqPath === "/v1/sandboxes") {
+        sbxSeq++;
+        const id = `sbx_01test0000000000000000000${sbxSeq}`;
+        state.createdSandboxes.push(id);
+        return send(201, {
+          id,
+          object: "sandbox",
+          status: "running",
+          template: body.template || "base",
+        });
+      }
+
+      if (method === "POST" && /^\/v1\/sandboxes\/[^/]+\/exec$/.test(reqPath)) {
+        if (state.failSandboxExec) {
+          return send(500, { error: { code: "exec_failed", message: "Simulated sandbox exec crash" } });
+        }
+        return send(200, {
+          object: "exec_result",
+          exit_code: 0,
+          signal: null,
+          timed_out: false,
+          duration_ms: 165,
+          stdout_truncated: false,
+          stderr_truncated: false,
+          stderr: "",
+          stdout: JSON.stringify({
+            fingerprint: "provider_edge",
+            classification: "Edge proxy failure between Cloudflare and origin (HTTP 502)",
+            http_status: 502,
+            sla_breach_ratio: 0.24,
+            json_valid: null,
+            json_error_keys: [],
+            trace_ids: ["cf-ray:9a8b7c6d5e4f3210-SJC"],
+            detected_clues: ["Cloudflare edge error signature found"],
+            reproduction_commands: [
+              "curl -iSsv --max-time 15 'https://payments.example.com/health'",
+              "dig +short A payments.example.com",
+            ],
+          }),
+        });
+      }
+
+      if (method === "DELETE" && /^\/v1\/sandboxes\/([^/]+)$/.test(reqPath)) {
+        const match = reqPath.match(/^\/v1\/sandboxes\/([^/]+)$/);
+        if (match?.[1]) {
+          state.deletedSandboxes.push(decodeURIComponent(match[1]));
+        }
+        return send(200, { deleted: true });
+      }
+
+      if (method === "POST" && reqPath === "/v1/actions/call") {
+        if (body.ref !== "io.b3os/hacker-news/search-recent@1") {
+          return send(422, { error: { code: "invalid_ref", message: `Unexpected ref ${String(body.ref)}` } });
+        }
+        return send(200, {
+          object: "action_result",
+          ref: "io.b3os/hacker-news/search-recent@1.0.1",
+          output: {
+            total: 2,
+            page: 0,
+            pages: 1,
+            stories: [
+              {
+                id: "43990011",
+                title: "Cloudflare experiencing widespread 502 Bad Gateway outage",
+                url: "https://www.cloudflarestatus.com/",
+                hn_url: "https://news.ycombinator.com/item?id=43990011",
+                author: "netops",
+                points: 340,
+                comments: 195,
+                created_at: new Date(Date.now() - 15 * 60 * 1000).toISOString(),
+                created_at_i: Math.floor((Date.now() - 15 * 60 * 1000) / 1000),
+              },
+            ],
+          },
+          timing: { total_ms: 92 },
+        });
+      }
+
+      if (method === "POST" && reqPath === "/v1/infer/chat/completions") {
+        return send(200, {
+          id: "chatcmpl_mock_01",
+          model: String(body.model || "b3iq/default"),
+          choices: [
+            {
+              index: 0,
+              message: {
+                role: "assistant",
+                content: JSON.stringify({
+                  severity: "SEV1",
+                  summary: "Payments API is returning HTTP 502 behind Cloudflare edge with active broader outage corroboration on Hacker News.",
+                  probable_root_cause: "Cloudflare edge proxy failing to reach origin (cf-ray 9a8b7c6d5e4f3210-SJC) during wider edge outage.",
+                  impact: "All external checkout and health requests to payments.example.com are failing with HTTP 502.",
+                  timeline: [
+                    "Vision scrape detected HTTP 502 in 480ms.",
+                    "Render captured visual 502 error page artifact.",
+                    "Sandbox microVM classified failure as provider_edge and extracted cf-ray.",
+                    "Hacker News showed a high-velocity Cloudflare 502 outage thread.",
+                  ],
+                  remediation_steps: [
+                    {
+                      title: "Verify direct origin health bypassing edge proxy",
+                      detail: "Confirm origin pods are healthy before initiating DNS failover.",
+                      command: "curl -iSsv --max-time 15 'https://payments.example.com/health'",
+                    },
+                    {
+                      title: "Activate secondary edge failover route",
+                      detail: "Shift traffic off impacted edge zone until Cloudflare clears incident.",
+                    },
+                  ],
+                  reproduction_commands: [
+                    "curl -iSsv --max-time 15 'https://payments.example.com/health'",
+                  ],
+                  prevention_actions: [
+                    "Maintain multi-CDN failover DNS record for critical checkout API.",
+                  ],
+                }),
+              },
+            },
+          ],
+        });
+      }
+
+      if (method === "POST" && reqPath === "/v1/routines/health-probe/runs") {
+        return send(202, {
+          id: "run_01test00000000000000000001",
+          object: "routine_run",
+          status: "queued",
+          created_at: new Date().toISOString(),
+        });
+      }
+
+      return send(404, { error: { code: "not_found", message: `Unhandled mock path ${method} ${reqPath}` } });
+    });
+  });
+
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address();
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      resolve({
+        url: `http://127.0.0.1:${port}`,
+        state,
+        close: () =>
+          new Promise<void>((done) => {
+            server.close(() => done());
+          }),
+      });
+    });
+  });
+}
+
+describe("b3-incident-warroom integration & unit tests", () => {
+  let tmpDir: string;
+  let dbPath: string;
+  let mockB3iq: Awaited<ReturnType<typeof startMockB3iqServer>>;
+  let store: WarRoomStore;
+  let engine: WarRoomEngine;
+  let httpServer: ReturnType<typeof serve>;
+  let appUrl: string;
+  let config: WarRoomConfig;
+
+  before(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "b3-warroom-test-"));
+    dbPath = path.join(tmpDir, "warroom.db");
+    mockB3iq = await startMockB3iqServer();
+
+    config = loadConfig({
+      PORT: "0",
+      DATA_DIR: tmpDir,
+      B3IQ_API_URL: mockB3iq.url,
+      B3IQ_API_KEY: "in-sandbox",
+      B3IQ_MODEL: "b3iq/default",
+      DEMO_MODE: "0",
+      SEED_DEFAULT_MONITORS: "0",
+    });
+
+    store = new WarRoomStore(dbPath, { seedDefaults: false });
+    engine = new WarRoomEngine(store, new B3iqClient(config), config);
+    const app = createApp(engine);
+
+    await new Promise<void>((resolve) => {
+      httpServer = serve(
+        {
+          fetch: app.fetch,
+          hostname: "127.0.0.1",
+          port: 0,
+        },
+        (info) => {
+          appUrl = `http://127.0.0.1:${info.port}`;
+          resolve();
+        },
+      );
+    });
+  });
+
+  after(async () => {
+    await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    await engine.shutdown();
+    await mockB3iq.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("serves /healthz and static assets with relative paths, zero CDNs, and private no-cache", async () => {
+    const healthRes = await fetch(`${appUrl}/healthz`);
+    assert.equal(healthRes.status, 200);
+    assert.equal(healthRes.headers.get("cache-control"), "private, no-cache");
+    const health = (await healthRes.json()) as Record<string, unknown>;
+    assert.equal(health.ok, true);
+    assert.equal(health.app, "b3-incident-warroom");
+    assert.equal(health.db, "ok");
+
+    const htmlRes = await fetch(`${appUrl}/`);
+    assert.equal(htmlRes.status, 200);
+    assert.equal(htmlRes.headers.get("cache-control"), "private, no-cache");
+    const html = await htmlRes.text();
+    assert.match(html, /href="\.\/styles\.css"/);
+    assert.match(html, /src="\.\/app\.js"/);
+    assert.doesNotMatch(html, /https?:\/\/.*(?:cdn|googleapis|unpkg|jsdelivr)/i);
+
+    const cssRes = await fetch(`${appUrl}/styles.css`);
+    assert.equal(cssRes.status, 200);
+    assert.equal(cssRes.headers.get("cache-control"), "private, no-cache");
+
+    const jsRes = await fetch(`${appUrl}/app.js`);
+    assert.equal(jsRes.status, 200);
+    assert.equal(jsRes.headers.get("cache-control"), "private, no-cache");
+    const js = await jsRes.text();
+    assert.match(js, /\.\/api\/overview/);
+  });
+
+  it("manages monitor CRUD, healthy/outage checks, incident deduplication, and routine dispatch", async () => {
+    // Create monitor
+    const createRes = await fetch(`${appUrl}/api/monitors`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Payments API",
+        url: "https://payments.example.com/health",
+        expected_status: 200,
+        expected_text: "operational",
+        sla_ms: 2000,
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const { monitor } = (await createRes.json()) as { monitor: { id: string; name: string } };
+    assert.equal(monitor.name, "Payments API");
+
+    // 1. Healthy check -> no incident
+    mockB3iq.state.scrapeMode = "healthy";
+    const okCheckRes = await fetch(`${appUrl}/api/monitors/${monitor.id}/check`, { method: "POST" });
+    assert.equal(okCheckRes.status, 200);
+    const okCheck = (await okCheckRes.json()) as {
+      check: { status: string; http_status: number };
+      incident: unknown;
+    };
+    assert.equal(okCheck.check.status, "healthy");
+    assert.equal(okCheck.check.http_status, 200);
+    assert.equal(okCheck.incident, null);
+
+    // Verify B3IQ in-sandbox bearer header was sent
+    const scrapeCall = mockB3iq.state.calls.find((c) => c.path === "/v1/vision/scrape");
+    assert.equal(scrapeCall?.auth, "Bearer in-sandbox");
+
+    // 2. Degrade to 502 -> opens SEV1 incident
+    mockB3iq.state.scrapeMode = "outage_502";
+    const downCheck1Res = await fetch(`${appUrl}/api/monitors/${monitor.id}/check`, { method: "POST" });
+    assert.equal(downCheck1Res.status, 200);
+    const downCheck1 = (await downCheck1Res.json()) as {
+      check: { status: string };
+      incident: { id: string; severity: string; occurrence_count: number };
+      deduplicated: boolean;
+    };
+    assert.equal(downCheck1.check.status, "down");
+    assert.equal(downCheck1.deduplicated, false);
+    assert.equal(downCheck1.incident.severity, "SEV1");
+    assert.equal(downCheck1.incident.occurrence_count, 1);
+
+    // 3. Flapping check (still 502) -> deduplicates into SAME incident!
+    const downCheck2Res = await fetch(`${appUrl}/api/monitors/${monitor.id}/check`, { method: "POST" });
+    assert.equal(downCheck2Res.status, 200);
+    const downCheck2 = (await downCheck2Res.json()) as {
+      incident: { id: string; occurrence_count: number };
+      deduplicated: boolean;
+    };
+    assert.equal(downCheck2.deduplicated, true);
+    assert.equal(downCheck2.incident.id, downCheck1.incident.id);
+    assert.equal(downCheck2.incident.occurrence_count, 2);
+
+    // 4. Recovery signal appends event to active incident
+    mockB3iq.state.scrapeMode = "healthy";
+    const recoverRes = await fetch(`${appUrl}/api/monitors/${monitor.id}/check`, { method: "POST" });
+    assert.equal(recoverRes.status, 200);
+    const incAfterRecover = (await (
+      await fetch(`${appUrl}/api/incidents/${downCheck1.incident.id}`)
+    ).json()) as { incident: { events: Array<{ title: string }> } };
+    assert.ok(
+      incAfterRecover.incident.events.some((e) => e.title.includes("Recovery signal observed")),
+      "expected recovery signal event on active incident",
+    );
+
+    // 5. Routine dispatch calls /v1/routines/health-probe/runs
+    const routineRes = await fetch(`${appUrl}/api/monitors/${monitor.id}/routine`, { method: "POST" });
+    assert.equal(routineRes.status, 202);
+    const routineJson = (await routineRes.json()) as { run: { run_id: string; routine: string } };
+    assert.equal(routineJson.run.routine, "health-probe");
+    assert.equal(routineJson.run.run_id, "run_01test00000000000000000001");
+
+    // 6. Delete monitor cleanly
+    const delRes = await fetch(`${appUrl}/api/monitors/${monitor.id}`, { method: "DELETE" });
+    assert.equal(delRes.status, 200);
+  });
+
+  it("runs full multi-primitive triage, streams live SSE events, cleans up sandbox, and exports postmortem", async () => {
+    mockB3iq.state.scrapeMode = "outage_502";
+    mockB3iq.state.failSandboxExec = false;
+
+    const triageRes = await fetch(`${appUrl}/api/incidents/triage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        url: "https://payments.example.com/health",
+        title: "Payments 502 Outage",
+        symptom: "Elevated 502 responses behind edge",
+        force_new: true,
+      }),
+    });
+    assert.equal(triageRes.status, 202);
+    const started = (await triageRes.json()) as {
+      incident: { id: string };
+      stream_url: string;
+    };
+    assert.match(started.stream_url, /^\.\/api\/incidents\/inc_/);
+
+    // Consume live SSE stream until `done` event
+    const sseRes = await fetch(`${appUrl}/api/incidents/${started.incident.id}/stream`);
+    assert.equal(sseRes.status, 200);
+    assert.match(sseRes.headers.get("content-type") || "", /text\/event-stream/);
+    const sseBody = await sseRes.text();
+    assert.match(sseBody, /event: snapshot/);
+    assert.match(sseBody, /event: done/);
+
+    // Verify full persisted incident detail
+    const detailRes = await fetch(`${appUrl}/api/incidents/${started.incident.id}`);
+    assert.equal(detailRes.status, 200);
+    const { incident } = (await detailRes.json()) as {
+      incident: {
+        id: string;
+        severity: string;
+        triage_state: string;
+        vision: { status_code: number };
+        screenshot: { artifact_url: string };
+        sandbox: { sandbox_id: string; cleaned_up: boolean; fingerprint: string; trace_ids: string[] };
+        hn: { level: string; matched_count: number };
+        rca: { severity: string; remediation_steps: unknown[] };
+        events: unknown[];
+      };
+    };
+
+    assert.equal(incident.triage_state, "completed");
+    assert.equal(incident.severity, "SEV1");
+    assert.equal(incident.vision.status_code, 502);
+    assert.match(incident.screenshot.artifact_url, /usercontent\.b3os\.org/);
+    assert.equal(incident.sandbox.cleaned_up, true);
+    assert.equal(incident.sandbox.fingerprint, "provider_edge");
+    assert.ok(incident.sandbox.trace_ids.includes("cf-ray:9a8b7c6d5e4f3210-SJC"));
+    assert.equal(incident.hn.level, "high");
+    assert.equal(incident.hn.matched_count, 1);
+    assert.ok(incident.rca.remediation_steps.length >= 2);
+    assert.ok(mockB3iq.state.deletedSandboxes.includes(incident.sandbox.sandbox_id));
+
+    // Lifecycle transitions + operator note
+    const ackRes = await fetch(`${appUrl}/api/incidents/${incident.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "acknowledge", author: "sre-alice" }),
+    });
+    assert.equal(ackRes.status, 200);
+
+    const noteRes = await fetch(`${appUrl}/api/incidents/${incident.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ note: "Switched DNS to backup edge PoP", author: "sre-alice" }),
+    });
+    assert.equal(noteRes.status, 200);
+
+    const resolveRes = await fetch(`${appUrl}/api/incidents/${incident.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "resolve", author: "sre-alice" }),
+    });
+    assert.equal(resolveRes.status, 200);
+    const resolvedJson = (await resolveRes.json()) as {
+      incident: { status: string; resolved_at: string | null };
+    };
+    assert.equal(resolvedJson.incident.status, "resolved");
+    assert.ok(resolvedJson.incident.resolved_at);
+
+    // Postmortem Markdown export
+    const mdRes = await fetch(`${appUrl}/api/incidents/${incident.id}/postmortem.md`);
+    assert.equal(mdRes.status, 200);
+    assert.match(mdRes.headers.get("content-type") || "", /text\/markdown/);
+    assert.match(mdRes.headers.get("content-disposition") || "", /postmortem-inc_/);
+    const md = await mdRes.text();
+    assert.match(md, /# Incident Postmortem: Payments 502 Outage/);
+    assert.match(md, /## Root Cause Analysis/);
+    assert.match(md, /Switched DNS to backup edge PoP/);
+    assert.match(md, /usercontent\.b3os\.org/);
+    assert.match(md, /Cloudflare experiencing widespread 502 Bad Gateway outage/);
+  });
+
+  it("always deletes ephemeral probe sandbox even when sandbox exec fails", async () => {
+    const beforeCreated = mockB3iq.state.createdSandboxes.length;
+    const beforeDeleted = mockB3iq.state.deletedSandboxes.length;
+    mockB3iq.state.failSandboxExec = true;
+
+    const res = await fetch(`${appUrl}/api/incidents/triage?sync=1`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        url: "https://exec-crash.example.com/",
+        force_new: true,
+      }),
+    });
+    assert.equal(res.status, 200);
+    const payload = (await res.json()) as { incident: { sandbox: { error?: string } } };
+    assert.match(payload.incident.sandbox.error || "", /exec_failed/);
+    assert.equal(mockB3iq.state.createdSandboxes.length, beforeCreated + 1);
+    assert.equal(mockB3iq.state.deletedSandboxes.length, beforeDeleted + 1);
+    mockB3iq.state.failSandboxExec = false;
+  });
+
+  it("persists monitors, incidents, and timeline events in SQLite across store restarts", () => {
+    const reopen = new WarRoomStore(dbPath, { seedDefaults: false });
+    try {
+      const incidents = reopen.listIncidents();
+      assert.ok(incidents.length >= 2, "expected persisted incidents after reopening SQLite");
+      const detail = reopen.getIncidentDetail(incidents[0].id);
+      assert.ok(detail);
+      assert.ok(detail.events.length >= 2);
+      const overview = reopen.getOverviewMetrics({
+        mode: "live",
+        model: "b3iq/default",
+        alertsConfigured: false,
+      });
+      assert.ok(overview.resolved_incidents >= 1);
+      assert.notEqual(overview.mttr_seconds, null);
+    } finally {
+      reopen.close();
+    }
+  });
+
+  it("returns honest upstream errors instead of faking data when B3IQ gateway is unreachable", async () => {
+    const offlineDir = fs.mkdtempSync(path.join(os.tmpdir(), "b3-warroom-offline-"));
+    const offlineCfg = loadConfig({
+      DATA_DIR: offlineDir,
+      B3IQ_API_URL: "http://127.0.0.1:1",
+      B3IQ_API_KEY: "in-sandbox",
+      DEMO_MODE: "0",
+      PROBE_TIMEOUT_MS: "2000",
+      SEED_DEFAULT_MONITORS: "0",
+    });
+    const offlineStore = new WarRoomStore(offlineCfg.dbPath, { seedDefaults: false });
+    const offlineEngine = new WarRoomEngine(offlineStore, new B3iqClient(offlineCfg), offlineCfg);
+    const offlineApp = createApp(offlineEngine);
+
+    try {
+      const mon = offlineStore.createMonitor({ name: "Offline Check", url: "https://example.com/" });
+      const checkRes = await offlineApp.request(`/api/monitors/${mon.id}/check`, { method: "POST" });
+      assert.equal(checkRes.status, 502);
+      const checkErr = (await checkRes.json()) as { error: { code: string } };
+      assert.equal(checkErr.error.code, "upstream_unreachable");
+
+      const triageRes = await offlineApp.request("/api/incidents/triage?sync=1", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: "https://example.com/down" }),
+      });
+      assert.equal(triageRes.status, 200);
+      const triageData = (await triageRes.json()) as {
+        incident: { triage_state: string; rca: unknown };
+      };
+      assert.equal(triageData.incident.triage_state, "failed");
+      assert.equal(triageData.incident.rca, null);
+    } finally {
+      await offlineEngine.shutdown();
+      fs.rmSync(offlineDir, { recursive: true, force: true });
+    }
+  });
+
+  it("passes every eval case in evals/cases.jsonl against POST /api/eval", async () => {
+    const casesPath = path.resolve(process.cwd(), "evals/cases.jsonl");
+    const lines = fs
+      .readFileSync(casesPath, "utf8")
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean);
+    assert.ok(lines.length >= 5, "expected at least 5 eval cases");
+
+    for (const line of lines) {
+      const testCase = JSON.parse(line) as {
+        id: string;
+        input: Record<string, unknown>;
+        expected: { contains: string };
+      };
+      const res = await fetch(`${appUrl}/api/eval`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ input: testCase.input }),
+      });
+      assert.equal(res.status, 200, `eval case ${testCase.id} failed HTTP status`);
+      const body = (await res.json()) as { ok: boolean; summary: string };
+      assert.equal(body.ok, true, `eval case ${testCase.id} returned ok=false`);
+      assert.ok(
+        body.summary.includes(testCase.expected.contains),
+        `eval case ${testCase.id}: expected "${body.summary}" to contain "${testCase.expected.contains}"`,
+      );
+    }
+  });
+
+  it("executes the exact sandbox probe script cleanly inside Node with zero dependencies", () => {
+    const script = buildSandboxProbeScript();
+    const run = spawnSync(process.execPath, ["-e", script], {
+      input: JSON.stringify({
+        url: "https://api.example.com/v1/orders",
+        status_code: 502,
+        content_type: "text/html",
+        latency_ms: 3100,
+        sla_ms: 1000,
+        body: "502 Bad Gateway Cloudflare Ray ID: aabbccddeeff1122-SJC",
+        html: "<html><title>502 Bad Gateway</title><body>Cloudflare Ray ID: aabbccddeeff1122-SJC</body></html>",
+      }),
+      encoding: "utf8",
+    });
+    assert.equal(run.status, 0, `sandbox script failed: ${run.stderr}`);
+    const parsed = JSON.parse(run.stdout) as {
+      fingerprint: string;
+      sla_breach_ratio: number;
+      trace_ids: string[];
+      reproduction_commands: string[];
+    };
+    assert.equal(parsed.fingerprint, "provider_edge");
+    assert.equal(parsed.sla_breach_ratio, 3.1);
+    assert.ok(parsed.trace_ids.includes("cf-ray:aabbccddeeff1122-SJC"));
+    assert.ok(parsed.reproduction_commands.some((cmd) => cmd.startsWith("curl ")));
+  });
+});
