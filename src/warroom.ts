@@ -224,6 +224,10 @@ export class WarRoomEngine {
     forceNew?: boolean;
   }): { incident: IncidentRecord; deduplicated: boolean; done: Promise<IncidentDetail> } {
     const cleanUrl = normalizeTargetUrl(input.url);
+    const matchedMonitorId =
+      input.monitor_id ??
+      this.store.findMonitorByFingerprint(buildIncidentFingerprint(cleanUrl))?.id ??
+      null;
     let incident: IncidentRecord;
     let deduplicated = false;
 
@@ -235,7 +239,7 @@ export class WarRoomEngine {
       incident = this.store.updateIncidentTriage(existing.id, { triage_state: "running" })!;
     } else {
       const opened = this.store.openOrDeduplicateIncident({
-        monitor_id: input.monitor_id ?? null,
+        monitor_id: matchedMonitorId,
         url: cleanUrl,
         title: input.title,
         symptom: input.symptom || "Manual full multi-primitive war-room triage triggered",
@@ -252,7 +256,7 @@ export class WarRoomEngine {
       return { incident, deduplicated, done: existingPromise };
     }
 
-    const done = this.executeTriagePipeline(incident.id, input.monitor_id ?? incident.monitor_id).finally(() => {
+    const done = this.executeTriagePipeline(incident.id, matchedMonitorId ?? incident.monitor_id).finally(() => {
       this.inflight.delete(incident.id);
     });
     this.inflight.set(incident.id, done);

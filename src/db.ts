@@ -104,6 +104,24 @@ function safeJsonParse<T>(raw: string | null): T | null {
   }
 }
 
+const SEVERITY_RANK: Record<IncidentSeverity, number> = {
+  SEV1: 1,
+  SEV2: 2,
+  SEV3: 3,
+  SEV4: 4,
+};
+
+function effectiveMonitorStatus(
+  baseStatus: MonitorStatus,
+  activeSeverity: IncidentSeverity | null,
+): MonitorStatus {
+  if (!activeSeverity || activeSeverity === "SEV4") return baseStatus;
+  if (baseStatus === "down") return "down";
+  if (activeSeverity === "SEV1") return "down";
+  if (activeSeverity === "SEV2" || activeSeverity === "SEV3") return "degraded";
+  return baseStatus;
+}
+
 const DEFAULT_MONITORS: Array<{
   name: string;
   url: string;
@@ -128,6 +146,13 @@ const DEFAULT_MONITORS: Array<{
   {
     name: "B3IQ Portal",
     url: "https://b3iq.org/",
+    expected_status: 200,
+    expected_text: "B3IQ",
+    sla_ms: 2500,
+  },
+  {
+    name: "B3IQ Docs",
+    url: "https://docs.b3iq.org/",
     expected_status: 200,
     expected_text: "B3IQ",
     sla_ms: 2500,
@@ -362,10 +387,70 @@ export class WarRoomStore {
     return row ? this.mapMonitor(row) : null;
   }
 
+  findMonitorByFingerprint(fingerprint: string): MonitorRecord | null {
+    const rows = this.db
+      .prepare("SELECT * FROM monitors ORDER BY created_at ASC")
+      .all() as unknown as MonitorRow[];
+    for (const row of rows) {
+      if (buildIncidentFingerprint(row.url) === fingerprint) {
+        return this.mapMonitor(row);
+      }
+    }
+    return null;
+  }
+
+  private getActiveIncidentSeverityMaps(): {
+    byMonitorId: Map<string, IncidentSeverity>;
+    byFingerprint: Map<string, IncidentSeverity>;
+  } {
+    const rows = this.db
+      .prepare(
+        `SELECT monitor_id, fingerprint, severity
+         FROM incidents
+         WHERE status IN ('open', 'acknowledged')`,
+      )
+      .all() as unknown as Array<{
+      monitor_id: string | null;
+      fingerprint: string;
+      severity: IncidentSeverity;
+    }>;
+
+    const byMonitorId = new Map<string, IncidentSeverity>();
+    const byFingerprint = new Map<string, IncidentSeverity>();
+    const pick = (cur: IncidentSeverity | undefined, next: IncidentSeverity): IncidentSeverity =>
+      !cur || SEVERITY_RANK[next] < SEVERITY_RANK[cur] ? next : cur;
+
+    for (const row of rows) {
+      if (row.monitor_id) {
+        byMonitorId.set(row.monitor_id, pick(byMonitorId.get(row.monitor_id), row.severity));
+      }
+      if (row.fingerprint) {
+        byFingerprint.set(row.fingerprint, pick(byFingerprint.get(row.fingerprint), row.severity));
+      }
+    }
+    return { byMonitorId, byFingerprint };
+  }
+
+  private resolveActiveSeverityForMonitor(
+    monitor: { id: string; url: string },
+    maps: {
+      byMonitorId: Map<string, IncidentSeverity>;
+      byFingerprint: Map<string, IncidentSeverity>;
+    },
+  ): IncidentSeverity | null {
+    const byId = maps.byMonitorId.get(monitor.id);
+    const byFp = maps.byFingerprint.get(buildIncidentFingerprint(monitor.url));
+    if (byId && byFp) {
+      return SEVERITY_RANK[byId] <= SEVERITY_RANK[byFp] ? byId : byFp;
+    }
+    return byId ?? byFp ?? null;
+  }
+
   listMonitorsWithChecks(limitPerMonitor = 20): MonitorWithChecks[] {
     const rows = this.db
       .prepare("SELECT * FROM monitors ORDER BY created_at ASC")
       .all() as unknown as MonitorRow[];
+    const activeSevMaps = this.getActiveIncidentSeverityMaps();
 
     const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
     const recentStmt = this.db.prepare(
@@ -380,6 +465,7 @@ export class WarRoomStore {
 
     return rows.map((row) => {
       const monitor = this.mapMonitor(row);
+      const activeSev = this.resolveActiveSeverityForMonitor(monitor, activeSevMaps);
       const checks = (recentStmt.all(monitor.id, limitPerMonitor) as unknown as CheckRow[])
         .map((c) => this.mapCheck(c))
         .reverse();
@@ -388,6 +474,7 @@ export class WarRoomStore {
         up.total > 0 ? Number((((up.healthy ?? 0) / up.total) * 100).toFixed(2)) : null;
       return {
         ...monitor,
+        last_status: effectiveMonitorStatus(monitor.last_status, activeSev),
         recent_checks: checks,
         uptime_24h_pct: uptime24h,
       };
@@ -767,22 +854,30 @@ export class WarRoomStore {
     model: string;
     alertsConfigured: boolean;
   }): OverviewMetrics {
-    const monStats = this.db
-      .prepare(
-        `SELECT
-           COUNT(*) as total,
-           SUM(CASE WHEN last_status = 'healthy' THEN 1 ELSE 0 END) as healthy,
-           SUM(CASE WHEN last_status = 'degraded' THEN 1 ELSE 0 END) as degraded,
-           SUM(CASE WHEN last_status = 'down' THEN 1 ELSE 0 END) as down,
-           SUM(CASE WHEN last_status = 'unknown' THEN 1 ELSE 0 END) as unknown
-         FROM monitors`,
-      )
-      .get() as {
-      total: number;
-      healthy: number | null;
-      degraded: number | null;
-      down: number | null;
-      unknown: number | null;
+    const monitorRows = this.db
+      .prepare("SELECT id, url, last_status FROM monitors")
+      .all() as unknown as Array<{ id: string; url: string; last_status: MonitorStatus }>;
+    const activeSevMaps = this.getActiveIncidentSeverityMaps();
+
+    let monitorsHealthy = 0;
+    let monitorsDegraded = 0;
+    let monitorsDown = 0;
+    let monitorsUnknown = 0;
+    for (const row of monitorRows) {
+      const activeSev = this.resolveActiveSeverityForMonitor(row, activeSevMaps);
+      const status = effectiveMonitorStatus(row.last_status, activeSev);
+      if (status === "healthy") monitorsHealthy++;
+      else if (status === "degraded") monitorsDegraded++;
+      else if (status === "down") monitorsDown++;
+      else monitorsUnknown++;
+    }
+
+    const monStats = {
+      total: monitorRows.length,
+      healthy: monitorsHealthy,
+      degraded: monitorsDegraded,
+      down: monitorsDown,
+      unknown: monitorsUnknown,
     };
 
     const incStats = this.db

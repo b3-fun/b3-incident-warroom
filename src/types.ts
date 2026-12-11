@@ -46,6 +46,7 @@ export interface VisionScrapeEvidence {
   status_code: number;
   content_type: string | null;
   tier: string;
+  cache_state?: string | null;
   title: string | null;
   latency_ms: number;
   markdown_excerpt: string;

@@ -68,8 +68,8 @@ export class B3iqClient {
         signal: controller.signal,
       });
 
-      const elapsedMs = Math.round(performance.now() - started);
       const rawText = await response.text();
+      const elapsedMs = Math.round(performance.now() - started);
       let parsed: Record<string, unknown> | null = null;
       if (rawText.trim().length > 0) {
         try {
@@ -127,6 +127,7 @@ export class B3iqClient {
       status_code?: number;
       content_type?: string;
       tier?: string;
+      cache?: string | { state?: string; age_s?: number };
       markdown?: string;
       text?: string;
       html?: string;
@@ -147,10 +148,23 @@ export class B3iqClient {
       this.config.probeTimeoutMs + 5000,
     );
 
-    const latencyMs =
+    const cacheState =
+      typeof data.cache === "string"
+        ? data.cache
+        : typeof data.cache === "object" && data.cache !== null && typeof data.cache.state === "string"
+          ? data.cache.state
+          : null;
+    const isCacheHit = cacheState?.toLowerCase() === "hit";
+    const serverTimingMs =
       typeof data.timing?.total_ms === "number" && data.timing.total_ms > 0
         ? Math.round(data.timing.total_ms)
-        : elapsedMs;
+        : 0;
+    // Vision cache hits often report 1-2ms server lookup time; prefer the full HTTP round-trip
+    // latency whenever Vision served a cache hit or reported implausibly tiny sub-10ms timing.
+    const latencyMs =
+      isCacheHit || serverTimingMs < 10
+        ? Math.max(serverTimingMs, elapsedMs)
+        : serverTimingMs;
 
     return {
       url: data.url || url,
@@ -158,6 +172,7 @@ export class B3iqClient {
       status_code: typeof data.status_code === "number" ? data.status_code : 0,
       content_type: data.content_type ?? null,
       tier: data.tier || "fetch",
+      cache_state: cacheState,
       title: data.metadata?.title ?? null,
       latency_ms: latencyMs,
       markdown_excerpt: (data.markdown ?? "").slice(0, 4000),

@@ -70,6 +70,13 @@ function formatHumanUtc(iso) {
   return `${formatted} UTC`;
 }
 
+function formatLatency(ms) {
+  if (ms === null || ms === undefined || Number.isNaN(Number(ms))) return "Not checked";
+  const rounded = Math.round(Number(ms));
+  if (rounded < 10) return "< 10 ms";
+  return `${rounded} ms`;
+}
+
 function formatDuration(seconds) {
   if (seconds === null || seconds === undefined) return "—";
   if (seconds < 60) return `${seconds}s`;
@@ -266,7 +273,7 @@ function renderUptimeBars(checks, slaMs) {
       const norm = Math.max(0.35, Math.min(1, (chk.latency_ms || 60) / maxLatency));
       const h = Math.round(7 + norm * 7);
       const cls = chk.status === "down" ? "is-down" : chk.status === "degraded" ? "is-warn" : "is-ok";
-      const label = `${capitalize(chk.status)} · HTTP ${chk.http_status ?? "ERR"} · ${Math.round(chk.latency_ms)} ms`;
+      const label = `${capitalize(chk.status)} · HTTP ${chk.http_status ?? "ERR"} · ${formatLatency(chk.latency_ms)}`;
       return `<span class="uptime-bar ${cls}" style="height:${h}px" title="${escapeHtml(label)}"></span>`;
     })
     .join("");
@@ -302,7 +309,10 @@ function renderOverview() {
   if (ov.monitors_total === 0) {
     $("kpi-monitors-sub").textContent = "No targets configured";
   } else if (ov.monitors_degraded === 0 && ov.monitors_down === 0 && ov.monitors_unknown === 0) {
-    $("kpi-monitors-sub").textContent = "All targets online";
+    $("kpi-monitors-sub").textContent =
+      ov.active_incidents > 0
+        ? `Probes green · ${ov.active_incidents} active incident${ov.active_incidents === 1 ? "" : "s"}`
+        : "All targets online";
   } else {
     const monParts = [];
     if (ov.monitors_degraded > 0) monParts.push(`${ov.monitors_degraded} degraded`);
@@ -331,7 +341,9 @@ function renderMonitors() {
   container.innerHTML = state.monitors
     .map((m) => {
       const busy = state.busyMonitorIds.has(m.id);
-      const latencyText = m.last_latency_ms !== null ? `${Math.round(m.last_latency_ms)} ms` : "Not checked";
+      const isEdgeCached = m.last_latency_ms !== null && Math.round(m.last_latency_ms) < 10;
+      const latencyText = formatLatency(m.last_latency_ms);
+      const latencyTitle = isEdgeCached ? ' title="Edge-cached response (< 10 ms)"' : "";
       const uptimeText = m.uptime_24h_pct !== null ? `${m.uptime_24h_pct}%` : "—";
       const checkedRel = m.last_checked_at ? formatRelTime(m.last_checked_at) : "never";
 
@@ -345,7 +357,7 @@ function renderMonitors() {
         </div>
         <div class="monitor-bottom">
           <div class="monitor-telemetry">
-            <span class="monitor-latency">${escapeHtml(latencyText)}</span>
+            <span class="monitor-latency"${latencyTitle}>${escapeHtml(latencyText)}</span>
             <span>${escapeHtml(uptimeText)}</span>
             ${renderUptimeBars(m.recent_checks, m.sla_ms)}
             <span title="Last checked ${escapeHtml(checkedRel)}">${escapeHtml(checkedRel)}</span>
@@ -459,7 +471,7 @@ function syncPipelineFromIncident(inc) {
     updateStageNode(
       "vision",
       inc.vision.error ? "error" : "ok",
-      inc.vision.error ? "Error" : `HTTP ${inc.vision.status_code} · ${Math.round(inc.vision.latency_ms)} ms`,
+      inc.vision.error ? "Error" : `HTTP ${inc.vision.status_code} · ${formatLatency(inc.vision.latency_ms)}`,
     );
   } else {
     updateStageNode("vision", running ? "running" : "idle", running ? "Running" : "—");
@@ -561,10 +573,35 @@ function renderRcaTab(inc) {
     )
     .join("");
 
-  const reproHtml = (rca.reproduction_commands || []).map((cmd) => renderCodeBlock(cmd)).join("");
-  const preventionHtml = (rca.prevention_actions || [])
+  const reproCmds = rca.reproduction_commands || [];
+  const preventionItems = rca.prevention_actions || [];
+  const reproHtml = reproCmds.map((cmd) => renderCodeBlock(cmd)).join("");
+  const preventionHtml = preventionItems
     .map((item) => `<li>${escapeHtml(item)}</li>`)
     .join("");
+
+  const followupParts = [];
+  if (reproCmds.length) {
+    followupParts.push(`${reproCmds.length} command${reproCmds.length === 1 ? "" : "s"}`);
+  }
+  if (preventionItems.length) {
+    followupParts.push(`${preventionItems.length} prevention action${preventionItems.length === 1 ? "" : "s"}`);
+  }
+  const followupDrawerHtml =
+    reproHtml || preventionHtml
+      ? `<div class="section-block">
+          <details class="drawer">
+            <summary>
+              <span>Reproduction commands &amp; prevention</span>
+              <span class="meta-muted">${escapeHtml(followupParts.join(" · "))}</span>
+            </summary>
+            <div class="drawer-body">
+              ${reproHtml ? `<div><div class="b3-label">Reproduction commands</div>${reproHtml}</div>` : ""}
+              ${preventionHtml ? `<div><div class="b3-label" style="margin-bottom:4px">Prevention</div><ul class="prevention-list">${preventionHtml}</ul></div>` : ""}
+            </div>
+          </details>
+        </div>`
+      : "";
 
   pane.innerHTML = `${fallbackNotice}
     <div class="section-block">
@@ -588,9 +625,7 @@ function renderRcaTab(inc) {
       <ol class="step-list">${stepsHtml}</ol>
     </div>
 
-    ${reproHtml ? `<div class="section-block"><h3>Reproduction commands</h3>${reproHtml}</div>` : ""}
-
-    ${preventionHtml ? `<div class="section-block"><h3>Prevention</h3><ul class="prevention-list">${preventionHtml}</ul></div>` : ""}
+    ${followupDrawerHtml}
   `;
 }
 
@@ -692,7 +727,7 @@ function renderEvidenceTab(inc) {
       ${v.error ? `<div class="alert-banner is-error">${escapeHtml(v.error)}</div>` : ""}
       <div class="fact-grid fact-grid-compact">
         <div class="fact-item"><span class="b3-label">HTTP status</span><span class="fact-value tabular-nums">${v.status_code}</span></div>
-        <div class="fact-item"><span class="b3-label">Latency</span><span class="fact-value tabular-nums">${Math.round(v.latency_ms)} ms</span></div>
+        <div class="fact-item"><span class="b3-label">Latency</span><span class="fact-value tabular-nums">${escapeHtml(formatLatency(v.latency_ms))}</span></div>
         <div class="fact-item"><span class="b3-label">Capture tier</span><span class="fact-value">${escapeHtml(capitalize(v.tier))}</span></div>
         <div class="fact-item"><span class="b3-label">Content type</span><span class="fact-value">${escapeHtml(v.content_type || "—")}</span></div>
       </div>
@@ -985,7 +1020,7 @@ async function checkMonitorById(id) {
       await refreshDashboard(outcome.incident.id);
     } else {
       showToast(
-        `${outcome.monitor.name}: ${label} (HTTP ${outcome.check.http_status} in ${Math.round(outcome.check.latency_ms)} ms)`,
+        `${outcome.monitor.name}: ${label} (HTTP ${outcome.check.http_status} in ${formatLatency(outcome.check.latency_ms)})`,
         "ok",
       );
       await refreshDashboard();

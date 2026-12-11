@@ -14,7 +14,7 @@ import { WarRoomStore } from "../src/db.ts";
 import { WarRoomEngine } from "../src/warroom.ts";
 
 interface MockB3iqState {
-  scrapeMode: "healthy" | "outage_502";
+  scrapeMode: "healthy" | "outage_502" | "cached_fast";
   failSandboxExec: boolean;
   calls: Array<{ method: string; path: string; auth: string | undefined; body: unknown }>;
   createdSandboxes: string[];
@@ -66,6 +66,26 @@ function startMockB3iqServer(): Promise<{
 
       if (method === "POST" && reqPath === "/v1/vision/scrape") {
         const targetUrl = String(body.url || "https://example.com/");
+        if (state.scrapeMode === "cached_fast") {
+          setTimeout(() => {
+            send(200, {
+              object: "scrape",
+              url: targetUrl,
+              final_url: targetUrl,
+              status_code: 200,
+              content_type: "text/html; charset=utf-8",
+              tier: "fetch",
+              cache: { state: "hit", age_s: 12 },
+              metadata: { title: "B3IQ Portal" },
+              markdown: "# B3IQ\nPortal operational",
+              text: "B3IQ Portal operational",
+              html: "<html><body>B3IQ Portal</body></html>",
+              warnings: [],
+              timing: { total_ms: 1 },
+            });
+          }, 25);
+          return;
+        }
         if (state.scrapeMode === "outage_502") {
           return send(200, {
             object: "scrape",
@@ -695,5 +715,92 @@ describe("b3-incident-warroom integration & unit tests", () => {
     assert.equal(parsed.sla_breach_ratio, 3.1);
     assert.ok(parsed.trace_ids.includes("cf-ray:aabbccddeeff1122-SJC"));
     assert.ok(parsed.reproduction_commands.some((cmd) => cmd.startsWith("curl ")));
+  });
+
+  it("seeds B3IQ Docs by default and keeps monitor health coherent with active incidents", () => {
+    const seedDir = fs.mkdtempSync(path.join(os.tmpdir(), "b3-warroom-seed-"));
+    const seededStore = new WarRoomStore(path.join(seedDir, "warroom.db"), { seedDefaults: true });
+    try {
+      const monitors = seededStore.listMonitorsWithChecks(5);
+      const urls = monitors.map((m) => m.url);
+      assert.ok(urls.includes("https://www.cloudflarestatus.com/"));
+      assert.ok(urls.includes("https://www.githubstatus.com/"));
+      assert.ok(urls.includes("https://b3iq.org/"));
+      assert.ok(urls.includes("https://docs.b3iq.org/"), "expected B3IQ Docs default monitor");
+
+      // Record healthy probes on all 4 monitors
+      for (const m of monitors) {
+        seededStore.recordCheck({
+          monitor_id: m.id,
+          status: "healthy",
+          http_status: 200,
+          latency_ms: 120,
+          final_url: m.url,
+          title: m.name,
+          error_summary: null,
+          tier: "fetch",
+          raw_excerpt: "ok",
+        });
+      }
+
+      const healthyOverview = seededStore.getOverviewMetrics({
+        mode: "live",
+        model: "b3os/default",
+        alertsConfigured: false,
+      });
+      assert.equal(healthyOverview.monitors_total, 4);
+      assert.equal(healthyOverview.monitors_healthy, 4);
+      assert.equal(healthyOverview.monitors_degraded, 0);
+
+      // Opening an active SEV2 incident on docs.b3iq.org must mark B3IQ Docs degraded coherently
+      const opened = seededStore.openOrDeduplicateIncident({
+        url: "https://docs.b3iq.org/",
+        title: "Elevated 503 latency spike on docs gateway",
+        symptom: "Intermittent 503 errors",
+        severity: "SEV2",
+      });
+      const monitorsDuringIncident = seededStore.listMonitorsWithChecks(5);
+      const docsMon = monitorsDuringIncident.find((m) => m.url === "https://docs.b3iq.org/");
+      assert.equal(docsMon?.last_status, "degraded");
+
+      const degradedOverview = seededStore.getOverviewMetrics({
+        mode: "live",
+        model: "b3os/default",
+        alertsConfigured: false,
+      });
+      assert.equal(degradedOverview.active_incidents, 1);
+      assert.equal(degradedOverview.monitors_healthy, 3);
+      assert.equal(degradedOverview.monitors_degraded, 1);
+
+      // Resolving the incident returns B3IQ Docs cleanly to healthy
+      seededStore.patchIncidentLifecycle(opened.incident.id, { action: "resolve", author: "on-call" });
+      const recoveredOverview = seededStore.getOverviewMetrics({
+        mode: "live",
+        model: "b3os/default",
+        alertsConfigured: false,
+      });
+      assert.equal(recoveredOverview.active_incidents, 0);
+      assert.equal(recoveredOverview.monitors_healthy, 4);
+      assert.equal(recoveredOverview.monitors_degraded, 0);
+    } finally {
+      seededStore.close();
+      fs.rmSync(seedDir, { recursive: true, force: true });
+    }
+  });
+
+  it("uses full round-trip latency when Vision returns a 1ms cache-hit timing", async () => {
+    mockB3iq.state.scrapeMode = "cached_fast";
+    try {
+      const client = new B3iqClient(config);
+      const scrape = await client.visionScrape("https://b3iq.org/");
+      assert.equal(scrape.status_code, 200);
+      assert.equal(scrape.cache_state, "hit");
+      assert.ok(
+        scrape.latency_ms >= 20,
+        `expected full round-trip latency >= 20ms instead of 1ms cache lookup, got ${scrape.latency_ms}ms`,
+      );
+    } finally {
+      mockB3iq.state.scrapeMode = "healthy";
+    }
   });
 });
