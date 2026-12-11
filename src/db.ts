@@ -212,17 +212,22 @@ export class WarRoomStore {
       if (!targetMon) continue;
       const existing = countStmt.get(targetMon.id) as { c: number };
       if ((existing?.c ?? 0) > 0) continue;
-      let latencyMs = 746;
-      let httpStatus: number | null = 503;
-      if (inc.vision_json) {
-        try {
-          const parsed = JSON.parse(inc.vision_json) as { latency_ms?: number; status_code?: number };
-          if (typeof parsed.latency_ms === "number" && parsed.latency_ms > 0) latencyMs = Math.round(parsed.latency_ms);
-          if (typeof parsed.status_code === "number" && parsed.status_code > 0) httpStatus = parsed.status_code;
-        } catch {
-          // ignore malformed vision json
-        }
+      if (!inc.monitor_id) {
+        this.db.prepare("UPDATE incidents SET monitor_id = ? WHERE id = ?").run(targetMon.id, inc.id);
       }
+      // Only sync real observed telemetry from vision_json; never fabricate latency/HTTP status on boot.
+      if (!inc.vision_json) continue;
+      let latencyMs: number | null = null;
+      let httpStatus: number | null = null;
+      try {
+        const parsed = JSON.parse(inc.vision_json) as { latency_ms?: number; status_code?: number; error?: string };
+        if (parsed.error) continue;
+        if (typeof parsed.latency_ms === "number" && parsed.latency_ms > 0) latencyMs = Math.round(parsed.latency_ms);
+        if (typeof parsed.status_code === "number" && parsed.status_code > 0) httpStatus = parsed.status_code;
+      } catch {
+        continue;
+      }
+      if (latencyMs === null || httpStatus === null) continue;
       const checkStatus: CheckStatus = inc.severity === "SEV1" ? "down" : "degraded";
       this.recordCheck({
         monitor_id: targetMon.id,
@@ -235,9 +240,6 @@ export class WarRoomStore {
         tier: "triage",
         raw_excerpt: null,
       });
-      if (!inc.monitor_id) {
-        this.db.prepare("UPDATE incidents SET monitor_id = ? WHERE id = ?").run(targetMon.id, inc.id);
-      }
     }
   }
 
@@ -812,20 +814,48 @@ export class WarRoomStore {
         patch.triage_state ?? existing.triage_state,
         patch.severity ?? existing.severity,
         patch.title ?? existing.title,
-        patch.vision !== undefined ? JSON.stringify(patch.vision) : existing.vision ? JSON.stringify(existing.vision) : null,
+        patch.vision !== undefined
+          ? patch.vision
+            ? JSON.stringify(patch.vision)
+            : null
+          : existing.vision
+            ? JSON.stringify(existing.vision)
+            : null,
         patch.screenshot !== undefined
-          ? JSON.stringify(patch.screenshot)
+          ? patch.screenshot
+            ? JSON.stringify(patch.screenshot)
+            : null
           : existing.screenshot
             ? JSON.stringify(existing.screenshot)
             : null,
         patch.sandbox !== undefined
-          ? JSON.stringify(patch.sandbox)
+          ? patch.sandbox
+            ? JSON.stringify(patch.sandbox)
+            : null
           : existing.sandbox
             ? JSON.stringify(existing.sandbox)
             : null,
-        patch.hn !== undefined ? JSON.stringify(patch.hn) : existing.hn ? JSON.stringify(existing.hn) : null,
-        patch.rca !== undefined ? JSON.stringify(patch.rca) : existing.rca ? JSON.stringify(existing.rca) : null,
-        patch.alert !== undefined ? JSON.stringify(patch.alert) : existing.alert ? JSON.stringify(existing.alert) : null,
+        patch.hn !== undefined
+          ? patch.hn
+            ? JSON.stringify(patch.hn)
+            : null
+          : existing.hn
+            ? JSON.stringify(existing.hn)
+            : null,
+        patch.rca !== undefined
+          ? patch.rca
+            ? JSON.stringify(patch.rca)
+            : null
+          : existing.rca
+            ? JSON.stringify(existing.rca)
+            : null,
+        patch.alert !== undefined
+          ? patch.alert
+            ? JSON.stringify(patch.alert)
+            : null
+          : existing.alert
+            ? JSON.stringify(existing.alert)
+            : null,
         now,
         id,
       );

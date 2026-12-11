@@ -2,6 +2,7 @@
 
 **Always-on durable SRE agent and live triage console on B3IQ.** Monitors target URLs via scheduled B3IQ Routines + SQLite incident deduplication, runs a 5-stage SSE triage pipeline (Browsers + Render visual evidence + `egress: deny` Firecracker diagnostic probe + Hacker News outage correlation + `b3os/default` root-cause postmortems), and persists full incident timelines to SQLite.
 
+<p>
 <a href="https://b3iq.org/deploy?repo=https://github.com/b3-fun/b3-incident-warroom">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./assets/deploy-on-b3iq-dark.svg">
@@ -9,6 +10,17 @@
     <img alt="Deploy on B3IQ" src="./assets/deploy-on-b3iq-dark.svg" height="38">
   </picture>
 </a>
+&nbsp;
+<a href="https://incident-warroom.b3iq.app">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/try-live-demo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="./assets/try-live-demo-light.svg">
+    <img alt="Try Live Demo" src="./assets/try-live-demo-dark.svg" height="38">
+  </picture>
+</a>
+</p>
+
+> **Try it live:** [incident-warroom.b3iq.app](https://incident-warroom.b3iq.app) · **Browse all templates:** [b3iq.org/platform/templates](https://b3iq.org/platform/templates)
 
 <br/>
 

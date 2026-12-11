@@ -8,7 +8,7 @@ import { after, before, describe, it } from "node:test";
 import { serve } from "@hono/node-server";
 import { buildSandboxProbeScript } from "../src/analyzer.ts";
 import { createApp } from "../src/app.ts";
-import { B3iqClient } from "../src/b3iq.ts";
+import { B3iqApiError, B3iqClient } from "../src/b3iq.ts";
 import { loadConfig, type WarRoomConfig } from "../src/config.ts";
 import { WarRoomStore } from "../src/db.ts";
 import { WarRoomEngine } from "../src/warroom.ts";
@@ -430,9 +430,12 @@ describe("b3-incident-warroom integration & unit tests", () => {
     assert.equal(okCheck.check.http_status, 200);
     assert.equal(okCheck.incident, null);
 
-    // Verify B3IQ in-sandbox bearer header was sent
+    // Verify placeholder "in-sandbox" is NEVER sent to non-infer endpoints (/v1/vision/scrape)
     const scrapeCall = mockB3iq.state.calls.find((c) => c.path === "/v1/vision/scrape");
-    assert.equal(scrapeCall?.auth, "Bearer in-sandbox");
+    assert.equal(scrapeCall?.auth, undefined);
+
+    const favRes = await fetch(`${appUrl}/favicon.ico`);
+    assert.equal(favRes.status, 204);
 
     // 2. Degrade to 502 -> opens SEV1 incident
     mockB3iq.state.scrapeMode = "outage_502";
@@ -540,6 +543,14 @@ describe("b3-incident-warroom integration & unit tests", () => {
     assert.equal(incident.hn.matched_count, 1);
     assert.ok(incident.rca.remediation_steps.length >= 2);
     assert.ok(mockB3iq.state.deletedSandboxes.includes(incident.sandbox.sandbox_id));
+
+    // Verify sandbox creation tagged b3iq.item = "sandbox/probe" and /v1/infer got Bearer in-sandbox
+    const createSbxCall = mockB3iq.state.calls.find((c) => c.method === "POST" && c.path === "/v1/sandboxes");
+    const sbxMeta = (createSbxCall?.body as { metadata?: Record<string, string> })?.metadata;
+    assert.equal(sbxMeta?.["b3iq.item"], "sandbox/probe");
+    assert.equal(createSbxCall?.auth, undefined);
+    const inferCall = mockB3iq.state.calls.find((c) => c.path === "/v1/infer/chat/completions");
+    assert.equal(inferCall?.auth, "Bearer in-sandbox");
 
     // Lifecycle transitions + operator note
     const ackRes = await fetch(`${appUrl}/api/incidents/${incident.id}`, {
@@ -801,6 +812,95 @@ describe("b3-incident-warroom integration & unit tests", () => {
       );
     } finally {
       mockB3iq.state.scrapeMode = "healthy";
+    }
+  });
+
+  it("retries transient 429/503, does not retry 404, supports B3OS_API_KEY, and sets cleaned_up=false when sandbox creation fails", async () => {
+    const cfgFallback = loadConfig({ B3OS_API_KEY: "b3os_token_123" });
+    assert.equal(cfgFallback.b3iqApiKey, "b3os_token_123");
+
+    let visionAttempts = 0;
+    let notFoundAttempts = 0;
+    const retryServer = http.createServer((req, res) => {
+      res.setHeader("Connection", "close");
+      if (req.url === "/v1/vision/scrape") {
+        visionAttempts += 1;
+        if (visionAttempts === 1) {
+          res.writeHead(503, { "Content-Type": "application/json", "Retry-After": "0" });
+          res.end(JSON.stringify({ error: { code: "node_unavailable", message: "warming" } }));
+          return;
+        }
+        if (visionAttempts === 2) {
+          res.writeHead(429, { "Content-Type": "application/json", "Retry-After": "0" });
+          res.end(JSON.stringify({ error: { code: "concurrency_limited", message: "busy" } }));
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ status_code: 200, url: "https://example.com/", final_url: "https://example.com/", timing: { total_ms: 42 } }));
+        return;
+      }
+      if (req.url === "/v1/sandboxes") {
+        res.writeHead(429, { "Content-Type": "application/json", "Retry-After": "0" });
+        res.end(JSON.stringify({ error: { code: "concurrency_limited", message: "max active sandboxes" } }));
+        return;
+      }
+      notFoundAttempts += 1;
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { code: "not_found", message: "missing" } }));
+    });
+
+    await new Promise<void>((resolve) => retryServer.listen(0, "127.0.0.1", () => resolve()));
+    const addr = retryServer.address();
+    const port = typeof addr === "object" && addr ? addr.port : 0;
+    const tmpRetryDir = fs.mkdtempSync(path.join(os.tmpdir(), "b3-warroom-retry-"));
+    try {
+      const retryCfg = loadConfig({
+        DATA_DIR: tmpRetryDir,
+        B3IQ_API_URL: `http://127.0.0.1:${port}`,
+        B3IQ_API_KEY: "in-sandbox",
+        DEMO_MODE: "0",
+        SEED_DEFAULT_MONITORS: "0",
+      });
+      const retryClient = new B3iqClient(retryCfg, { retryDelaysMs: [0, 0, 0] });
+
+      const scrape = await retryClient.visionScrape("https://example.com/");
+      assert.equal(scrape.status_code, 200);
+      assert.equal(visionAttempts, 3);
+
+      // 404 must NOT be retried
+      await assert.rejects(
+        () => retryClient.triggerHealthProbeRoutine("https://example.com/"),
+        (err: unknown) => err instanceof B3iqApiError && err.status === 404,
+      );
+      assert.equal(notFoundAttempts, 1);
+
+      // Sandbox creation failing with 429 reports cleaned_up=false (NOT true!) and clear concurrency_limited message
+      const retryStore = new WarRoomStore(retryCfg.dbPath, { seedDefaults: false });
+      const retryEngine = new WarRoomEngine(retryStore, retryClient, retryCfg);
+      try {
+        const started = retryEngine.startTriage({ url: "https://example.com/", forceNew: true });
+        const detail = await started.done;
+        assert.equal(detail.sandbox?.sandbox_id, null);
+        assert.equal(detail.sandbox?.cleaned_up, false);
+        assert.match(detail.sandbox?.error || "", /concurrency limit/i);
+
+        // Verify boot does NOT fabricate fake 746ms/503 checks for incidents lacking real vision_json
+        const mon = retryStore.createMonitor({ name: "No Fake Check", url: "https://nofake.example.com/" });
+        retryStore.openOrDeduplicateIncident({ monitor_id: mon.id, url: mon.url, title: "Manual inc" });
+        retryStore.close();
+        const reopened = new WarRoomStore(retryCfg.dbPath, { seedDefaults: false });
+        try {
+          const loaded = reopened.listMonitorsWithChecks(5).find((m) => m.id === mon.id);
+          assert.equal(loaded?.recent_checks.length, 0);
+        } finally {
+          reopened.close();
+        }
+      } finally {
+        await retryEngine.shutdown();
+      }
+    } finally {
+      await new Promise<void>((resolve) => retryServer.close(() => resolve()));
+      fs.rmSync(tmpRetryDir, { recursive: true, force: true });
     }
   });
 });

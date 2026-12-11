@@ -43,4 +43,4 @@ output:
   final_url: "${{ has(steps.scrape_target.outputs.final_url) ? steps.scrape_target.outputs.final_url : inputs.url }}"
   status_code: "${{ has(steps.scrape_target.outputs.status_code) ? steps.scrape_target.outputs.status_code : 0 }}"
   title: "${{ has(steps.scrape_target.outputs.metadata) && has(steps.scrape_target.outputs.metadata.title) ? steps.scrape_target.outputs.metadata.title : '' }}"
-  screenshot_url: "${{ steps.capture_screenshot.outputs.artifacts[0].url }}"
+  screenshot_url: "${{ has(steps.capture_screenshot.outputs.artifacts) && size(steps.capture_screenshot.outputs.artifacts) > 0 ? steps.capture_screenshot.outputs.artifacts[0].url : '' }}"

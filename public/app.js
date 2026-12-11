@@ -23,6 +23,9 @@ const state = {
   activeIncident: null,
   activeTab: "rca",
   sse: null,
+  sseConnected: false,
+  lastSseAt: 0,
+  sseIncidentId: null,
   pollTimer: null,
   busyMonitorIds: new Set(),
 };
@@ -529,13 +532,19 @@ function renderCodeBlock(cmd) {
 
 function renderRcaTab(inc) {
   const pane = $("tab-rca");
+  const openDrawerState = pane.dataset.incidentId === inc.id
+    ? [...pane.querySelectorAll("details")].map((d) => d.open)
+    : null;
+  pane.dataset.incidentId = inc.id;
+
+  if (inc.triage_state === "failed") {
+    pane.innerHTML = `<div class="alert-banner is-error">
+      Automated triage failed across upstream checks. Inspect Timeline &amp; notes for error details and retry.
+    </div>`;
+    return;
+  }
+
   if (!inc.rca) {
-    if (inc.triage_state === "failed") {
-      pane.innerHTML = `<div class="alert-banner is-error">
-        Automated triage failed across upstream checks. Inspect Timeline &amp; notes for error details and retry.
-      </div>`;
-      return;
-    }
     pane.innerHTML = `<div class="section-block">
       <h3>Summary</h3>
       <p>${escapeHtml(inc.symptom || "No automated root-cause analysis yet.")}</p>
@@ -615,10 +624,34 @@ function renderRcaTab(inc) {
 
     ${followupDrawerHtml}
   `;
+
+  if (openDrawerState) {
+    [...pane.querySelectorAll("details")].forEach((d, idx) => {
+      if (idx < openDrawerState.length) d.open = openDrawerState[idx];
+    });
+  }
+}
+
+function attachImageErrorFallback(imgEl, fallbackMessage) {
+  if (!imgEl) return;
+  imgEl.addEventListener("error", () => {
+    const parent = imgEl.parentElement;
+    if (!parent || parent.querySelector(".img-expired-fallback")) return;
+    imgEl.hidden = true;
+    const notice = document.createElement("div");
+    notice.className = "alert-banner img-expired-fallback";
+    notice.textContent =
+      fallbackMessage || "Screenshot artifact expired or unavailable. Re-run triage to capture a fresh snapshot.";
+    parent.prepend(notice);
+  }, { once: true });
 }
 
 function renderEvidenceTab(inc) {
   const pane = $("tab-evidence");
+  const openDrawerState = pane.dataset.incidentId === inc.id
+    ? [...pane.querySelectorAll("details")].map((d) => d.open)
+    : null;
+  pane.dataset.incidentId = inc.id;
   const blocks = [];
 
   const stages = buildProbeStages(inc);
@@ -727,11 +760,19 @@ function renderEvidenceTab(inc) {
       .map((c) => `<li>${escapeHtml(c)}</li>`)
       .join("");
 
+    const lifecycleTone = !sb.sandbox_id ? "error" : sb.cleaned_up ? "success" : "warning";
+    const lifecycleIcon = !sb.sandbox_id ? ICONS.alertCircle : sb.cleaned_up ? ICONS.circleCheck : ICONS.clock;
+    const lifecycleLabel = !sb.sandbox_id
+      ? "Not created"
+      : sb.cleaned_up
+        ? "MicroVM cleaned up"
+        : "Cleanup pending";
+
     blocks.push(`<div class="section-block">
       <details class="drawer" open>
         <summary>
           <span>Sandbox diagnostics · <span class="mono">${escapeHtml(sb.fingerprint)}</span></span>
-          <span class="b3-pill" data-tone="${sb.cleaned_up ? "success" : "warning"}">${sb.cleaned_up ? ICONS.circleCheck : ICONS.clock}<span>${sb.cleaned_up ? "MicroVM cleaned up" : "Cleanup pending"}</span></span>
+          <span class="b3-pill" data-tone="${lifecycleTone}">${lifecycleIcon}<span>${lifecycleLabel}</span></span>
         </summary>
         <div class="drawer-body">
           ${sb.error ? `<div class="alert-banner is-error">${escapeHtml(sb.error)}</div>` : ""}
@@ -775,6 +816,15 @@ function renderEvidenceTab(inc) {
     blocks.length > 0
       ? blocks.join("")
       : `<div class="b3-well">No forensic evidence collected yet. Click "Re-run" to gather evidence.</div>`;
+
+  if (openDrawerState) {
+    [...pane.querySelectorAll("details")].forEach((d, idx) => {
+      if (idx < openDrawerState.length) d.open = openDrawerState[idx];
+    });
+  }
+
+  const shotImg = pane.querySelector('img[data-zoom-screenshot="1"]');
+  attachImageErrorFallback(shotImg);
 }
 
 function renderTimelineTab(inc) {
@@ -795,6 +845,14 @@ function renderTimelineTab(inc) {
     )
     .join("");
 
+  const existingForm = pane.querySelector("#operator-note-form");
+  const existingList = pane.querySelector(".timeline-list");
+  if (existingForm && existingList && pane.dataset.incidentId === inc.id) {
+    existingList.innerHTML = itemsHtml || `<li class="empty-state">No timeline entries yet.</li>`;
+    return;
+  }
+
+  pane.dataset.incidentId = inc.id;
   pane.innerHTML = `
     <form id="operator-note-form" class="note-form">
       <div class="note-form-row">
@@ -808,19 +866,26 @@ function renderTimelineTab(inc) {
 
   $("operator-note-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const note = $("note-text").value.trim();
-    const author = $("note-author").value.trim() || "on-call";
+    const noteEl = $("note-text");
+    const authorEl = $("note-author");
+    const submitBtn = e.currentTarget.querySelector('button[type="submit"]');
+    const note = noteEl.value.trim();
+    const author = authorEl.value.trim() || "on-call";
     if (!note) return;
+    if (submitBtn) submitBtn.disabled = true;
     try {
       const res = await apiJson(`./api/incidents/${encodeURIComponent(inc.id)}`, {
         method: "PATCH",
         body: JSON.stringify({ note, author }),
       });
+      noteEl.value = "";
       state.activeIncident = res.incident;
       renderActiveWarRoom();
       showToast("Operator note saved", "ok");
     } catch (err) {
       showToast(err.message, "error");
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
     }
   });
 }
@@ -893,6 +958,9 @@ function disconnectSse() {
     state.sse.close();
     state.sse = null;
   }
+  state.sseConnected = false;
+  state.lastSseAt = 0;
+  state.sseIncidentId = null;
   if (state.pollTimer) {
     clearInterval(state.pollTimer);
     state.pollTimer = null;
@@ -900,10 +968,24 @@ function disconnectSse() {
 }
 
 function connectIncidentStream(incidentId) {
+  if (state.sse && state.sseIncidentId === incidentId) {
+    return;
+  }
   disconnectSse();
   const es = new EventSource(`./api/incidents/${encodeURIComponent(incidentId)}/stream`);
   state.sse = es;
+  state.sseIncidentId = incidentId;
   let settled = false;
+
+  const markSseAlive = () => {
+    if (state.sse === es) {
+      state.sseConnected = true;
+      state.lastSseAt = Date.now();
+    }
+  };
+
+  es.onopen = markSseAlive;
+  es.addEventListener("ping", markSseAlive);
 
   const finishStream = async () => {
     if (settled) return;
@@ -913,6 +995,7 @@ function connectIncidentStream(incidentId) {
   };
 
   es.addEventListener("snapshot", (ev) => {
+    markSseAlive();
     try {
       const detail = JSON.parse(ev.data);
       if (detail.id === state.selectedIncidentId) {
@@ -925,6 +1008,7 @@ function connectIncidentStream(incidentId) {
   });
 
   es.addEventListener("stage", (ev) => {
+    markSseAlive();
     try {
       const payload = JSON.parse(ev.data);
       if (payload.incident_id !== state.selectedIncidentId) return;
@@ -939,6 +1023,7 @@ function connectIncidentStream(incidentId) {
   });
 
   es.addEventListener("timeline", (ev) => {
+    markSseAlive();
     try {
       const eventRecord = JSON.parse(ev.data);
       if (!state.activeIncident || state.activeIncident.id !== state.selectedIncidentId) return;
@@ -955,32 +1040,46 @@ function connectIncidentStream(incidentId) {
   });
 
   es.addEventListener("done", () => {
+    markSseAlive();
     void finishStream();
   });
 
   es.onerror = () => {
+    state.sseConnected = false;
     if (state.sse) {
       state.sse.close();
       state.sse = null;
+      state.sseIncidentId = null;
     }
   };
 
-  // Polling fallback guarantees live pipeline updates behind SSE-buffering proxies.
+  // Polling fallback ONLY updates DOM when SSE is disconnected/quiet so live SSE stage spinners,
+  // open <details> drawers, and operator note input are never clobbered.
   state.pollTimer = setInterval(async () => {
     if (settled) {
       disconnectSse();
+      return;
+    }
+    if (state.sseConnected && Date.now() - state.lastSseAt < 8000) {
       return;
     }
     try {
       const res = await apiJson(`./api/incidents/${encodeURIComponent(incidentId)}`);
       const detail = res?.incident;
       if (!detail) return;
-      if (detail.id === state.selectedIncidentId) {
-        state.activeIncident = detail;
-        renderActiveWarRoom();
-      }
       if (detail.triage_state === "completed" || detail.triage_state === "failed") {
         await finishStream();
+        return;
+      }
+      if (detail.id === state.selectedIncidentId) {
+        const activeEl = document.activeElement;
+        const typingNote = activeEl && (activeEl.id === "note-text" || activeEl.id === "note-author");
+        state.activeIncident = detail;
+        if (!typingNote) {
+          renderActiveWarRoom();
+        } else {
+          renderTimelineTab(detail);
+        }
       }
     } catch {
       // Ignore transient poll failures while triage is running
@@ -1082,7 +1181,9 @@ async function launchTriage(payload) {
       "ok",
     );
     await refreshDashboard(res.incident.id);
-    connectIncidentStream(res.incident.id);
+    if (!state.sse && state.activeIncident?.id === res.incident.id && state.activeIncident?.triage_state === "running") {
+      connectIncidentStream(res.incident.id);
+    }
   } catch (err) {
     showToast(err.message, "error");
   }
@@ -1143,8 +1244,17 @@ function wireEvents() {
   $("empty-triage-btn").addEventListener("click", () => openTriageDialog());
 
   $("check-all-btn").addEventListener("click", async () => {
-    for (const m of state.monitors) {
-      await checkMonitorById(m.id);
+    const btn = $("check-all-btn");
+    const labelSpan = btn.querySelector("span");
+    btn.disabled = true;
+    if (labelSpan) labelSpan.textContent = "Checking…";
+    try {
+      for (const m of state.monitors) {
+        await checkMonitorById(m.id);
+      }
+    } finally {
+      btn.disabled = false;
+      if (labelSpan) labelSpan.textContent = "Check all";
     }
   });
 
@@ -1167,7 +1277,10 @@ function wireEvents() {
 
   $("add-monitor-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const fd = new FormData(e.currentTarget);
+    const form = e.currentTarget;
+    const submitBtn = form.querySelector('button[type="submit"]');
+    const fd = new FormData(form);
+    if (submitBtn) submitBtn.disabled = true;
     try {
       await apiJson("./api/monitors", {
         method: "POST",
@@ -1179,25 +1292,28 @@ function wireEvents() {
           expected_text: String(fd.get("expected_text") || "") || undefined,
         }),
       });
-      e.currentTarget.reset();
+      form.reset();
       $("add-monitor-dialog").close();
       showToast("Monitor added", "ok");
       await refreshDashboard();
     } catch (err) {
       showToast(err.message, "error");
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
     }
   });
 
   $("triage-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const fd = new FormData(e.currentTarget);
+    const form = e.currentTarget;
+    const fd = new FormData(form);
     const payload = {
       url: String(fd.get("url") || ""),
       title: String(fd.get("title") || "") || undefined,
       symptom: String(fd.get("symptom") || "") || undefined,
       force_new: fd.get("force_new") === "on",
     };
-    e.currentTarget.reset();
+    form.reset();
     $("triage-dialog").close();
     await launchTriage(payload);
   });
@@ -1261,6 +1377,8 @@ function wireEvents() {
   $("btn-ack").addEventListener("click", async () => {
     closeAllMenus();
     if (!state.activeIncident) return;
+    const btn = $("btn-ack");
+    btn.disabled = true;
     try {
       const res = await apiJson(`./api/incidents/${encodeURIComponent(state.activeIncident.id)}`, {
         method: "PATCH",
@@ -1271,12 +1389,16 @@ function wireEvents() {
       await refreshDashboard(res.incident.id);
     } catch (err) {
       showToast(err.message, "error");
+    } finally {
+      btn.disabled = !state.activeIncident || state.activeIncident.status !== "open";
     }
   });
 
   $("btn-resolve").addEventListener("click", async () => {
     if (!state.activeIncident) return;
+    const btn = $("btn-resolve");
     const action = state.activeIncident.status === "resolved" ? "reopen" : "resolve";
+    btn.disabled = true;
     try {
       const res = await apiJson(`./api/incidents/${encodeURIComponent(state.activeIncident.id)}`, {
         method: "PATCH",
@@ -1287,32 +1409,47 @@ function wireEvents() {
       await refreshDashboard(res.incident.id);
     } catch (err) {
       showToast(err.message, "error");
+    } finally {
+      btn.disabled = false;
     }
   });
 
   $("sev-select").addEventListener("change", async (e) => {
     if (!state.activeIncident) return;
+    const select = e.target;
+    const prevSeverity = state.activeIncident.severity;
+    const nextSeverity = select.value;
+    select.disabled = true;
     try {
       const res = await apiJson(`./api/incidents/${encodeURIComponent(state.activeIncident.id)}`, {
         method: "PATCH",
-        body: JSON.stringify({ severity: e.target.value }),
+        body: JSON.stringify({ severity: nextSeverity }),
       });
       state.activeIncident = res.incident;
-      showToast(`Severity updated to ${e.target.value}`, "ok");
+      showToast(`Severity updated to ${nextSeverity}`, "ok");
       await refreshDashboard(res.incident.id);
     } catch (err) {
+      select.value = prevSeverity;
       showToast(err.message, "error");
+    } finally {
+      select.disabled = false;
     }
   });
 
   $("btn-retriage").addEventListener("click", async () => {
     closeAllMenus();
     if (!state.activeIncident) return;
-    await launchTriage({
-      url: state.activeIncident.url,
-      incident_id: state.activeIncident.id,
-      monitor_id: state.activeIncident.monitor_id,
-    });
+    const btn = $("btn-retriage");
+    btn.disabled = true;
+    try {
+      await launchTriage({
+        url: state.activeIncident.url,
+        incident_id: state.activeIncident.id,
+        monitor_id: state.activeIncident.monitor_id,
+      });
+    } finally {
+      btn.disabled = false;
+    }
   });
 
   $("btn-export-md").addEventListener("click", () => {
@@ -1352,7 +1489,11 @@ function wireEvents() {
     const zoomEl = e.target.closest("[data-zoom-screenshot]");
     if (zoomEl && state.activeIncident?.screenshot?.artifact_url) {
       const s = state.activeIncident.screenshot;
-      $("lightbox-img").src = s.artifact_url;
+      const lightboxImg = $("lightbox-img");
+      lightboxImg.hidden = false;
+      lightboxImg.parentElement?.querySelector(".img-expired-fallback")?.remove();
+      attachImageErrorFallback(lightboxImg);
+      lightboxImg.src = s.artifact_url;
       $("lightbox-caption").textContent = `${s.width || 1280}×${s.height || 800} · ${state.activeIncident.url}`;
       $("lightbox-link").href = s.artifact_url;
       $("screenshot-dialog").showModal();

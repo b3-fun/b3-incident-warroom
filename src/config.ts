@@ -48,7 +48,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): WarRoomConfig 
     env.B3OS_API_URL?.trim() ||
     "http://127.0.0.1:7700"
   ).replace(/\/+$/, "");
-  const apiKey = env.B3IQ_API_KEY?.trim() || "in-sandbox";
+  const apiKey = env.B3IQ_API_KEY?.trim() || env.B3OS_API_KEY?.trim() || "";
   const model = env.B3IQ_MODEL?.trim() || env.B3OS_MODEL?.trim() || "b3os/default";
 
   return {

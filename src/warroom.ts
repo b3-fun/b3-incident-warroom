@@ -236,7 +236,14 @@ export class WarRoomEngine {
       if (!existing) {
         throw new Error(`Incident not found: ${input.incident_id}`);
       }
-      incident = this.store.updateIncidentTriage(existing.id, { triage_state: "running" })!;
+      incident = this.store.updateIncidentTriage(existing.id, {
+        triage_state: "running",
+        vision: null,
+        screenshot: null,
+        sandbox: null,
+        hn: null,
+        rca: null,
+      })!;
     } else {
       const opened = this.store.openOrDeduplicateIncident({
         monitor_id: matchedMonitorId,
@@ -248,7 +255,14 @@ export class WarRoomEngine {
       });
       incident = opened.incident;
       deduplicated = opened.deduplicated;
-      incident = this.store.updateIncidentTriage(incident.id, { triage_state: "running" })!;
+      incident = this.store.updateIncidentTriage(incident.id, {
+        triage_state: "running",
+        vision: null,
+        screenshot: null,
+        sandbox: null,
+        hn: null,
+        rca: null,
+      })!;
     }
 
     const existingPromise = this.inflight.get(incident.id);
@@ -452,14 +466,19 @@ export class WarRoomEngine {
     } catch (err) {
       upstreamFailures++;
       const message = formatUpstreamError(err);
+      const sandboxId = err instanceof B3iqApiError ? (err.sandboxId ?? null) : null;
+      const sandboxCreated = Boolean(sandboxId);
+      const cleanedUp = sandboxCreated && err instanceof B3iqApiError ? Boolean(err.cleanedUp) : false;
       sandbox = {
-        sandbox_id: null,
+        sandbox_id: sandboxId,
         template: "base",
         exit_code: null,
         duration_ms: 0,
-        cleaned_up: true,
+        cleaned_up: cleanedUp,
         fingerprint: "probe_error",
-        classification: "Sandbox probe failed to execute",
+        classification: sandboxCreated
+          ? "Sandbox probe failed during execution"
+          : "Sandbox microVM failed to start",
         http_status: probePayload.status_code,
         sla_breach_ratio: null,
         json_valid: null,

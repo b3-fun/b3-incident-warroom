@@ -524,6 +524,8 @@ export function createApp(engine: WarRoomEngine): Hono {
     );
   });
 
+  app.get("/favicon.ico", (c) => c.body(null, 204));
+
   // Static UI routes with relative paths & strict Cache-Control: private, no-cache
   app.get("/", (c) => {
     c.header("Content-Type", "text/html; charset=utf-8");

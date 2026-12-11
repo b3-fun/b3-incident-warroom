@@ -18,27 +18,96 @@ import type {
   VisionScrapeEvidence,
 } from "./types.ts";
 
+const TRANSIENT_RETRY_STATUSES = new Set([429, 503]);
+const DEFAULT_RETRY_DELAYS_MS = [1500, 3000, 5000];
+const MAX_RETRY_AFTER_MS = 6000;
+
+function parseRetryAfterMs(raw: string | null): number | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const sec = Number(trimmed);
+  if (Number.isFinite(sec) && sec >= 0) {
+    return Math.min(MAX_RETRY_AFTER_MS, Math.max(0, Math.round(sec * 1000)));
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs)) {
+    return Math.min(MAX_RETRY_AFTER_MS, Math.max(0, dateMs - Date.now()));
+  }
+  return null;
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
+}
+
+function formatErrorMessage(status: number, code: string, message: string): string {
+  const lowCode = code.toLowerCase();
+  const lowMsg = message.toLowerCase();
+  if (status === 429 && (lowCode.includes("concurrency") || lowMsg.includes("concurrency"))) {
+    return `Sandbox concurrency limit reached (${message}). Wait for an active run to finish and retry.`;
+  }
+  if (status === 429 && (lowCode.includes("rate") || lowMsg.includes("rate"))) {
+    return `B3IQ rate limit reached (${message}). Retry in a few seconds.`;
+  }
+  if (status === 503 && (lowCode.includes("node_unavailable") || lowCode.includes("unavailable"))) {
+    return `B3IQ compute node temporarily unavailable (${message}). Please retry shortly.`;
+  }
+  return message;
+}
+
 export class B3iqApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly endpoint: string;
   readonly detail: string;
+  sandboxId?: string | null;
+  cleanedUp?: boolean;
 
-  constructor(options: { status: number; code: string; endpoint: string; message: string; detail?: string }) {
+  constructor(options: {
+    status: number;
+    code: string;
+    endpoint: string;
+    message: string;
+    detail?: string;
+    sandboxId?: string | null;
+    cleanedUp?: boolean;
+  }) {
     super(options.message);
     this.name = "B3iqApiError";
     this.status = options.status;
     this.code = options.code;
     this.endpoint = options.endpoint;
     this.detail = options.detail ?? options.message;
+    this.sandboxId = options.sandboxId;
+    this.cleanedUp = options.cleanedUp;
   }
 }
 
 export class B3iqClient {
   private readonly config: WarRoomConfig;
+  private readonly retryDelaysMs: number[];
 
-  constructor(config: WarRoomConfig) {
+  constructor(config: WarRoomConfig, options: { retryDelaysMs?: number[] } = {}) {
     this.config = config;
+    this.retryDelaysMs = options.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
+  }
+
+  private buildHeaders(endpoint: string, hasBody: boolean): Record<string, string> {
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+    };
+    const key = this.config.b3iqApiKey.trim();
+    const isInfer = endpoint.startsWith("/v1/infer");
+    if (key && key !== "in-sandbox") {
+      headers.Authorization = `Bearer ${key}`;
+    } else if (isInfer) {
+      headers.Authorization = "Bearer in-sandbox";
+    }
+    if (hasBody) {
+      headers["Content-Type"] = "application/json";
+    }
+    return headers;
   }
 
   private async requestJson<T>(
@@ -48,76 +117,89 @@ export class B3iqClient {
     timeoutMs?: number,
   ): Promise<{ data: T; elapsedMs: number }> {
     const url = `${this.config.b3iqApiUrl}${endpoint}`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs ?? this.config.probeTimeoutMs);
-    const started = performance.now();
+    const headers = this.buildHeaders(endpoint, body !== undefined);
+    const maxRetries = this.retryDelaysMs.length;
 
-    try {
-      const headers: Record<string, string> = {
-        Accept: "application/json",
-        Authorization: `Bearer ${this.config.b3iqApiKey}`,
-      };
-      if (body !== undefined) {
-        headers["Content-Type"] = "application/json";
-      }
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs ?? this.config.probeTimeoutMs);
+      const started = performance.now();
 
-      const response = await fetch(url, {
-        method,
-        headers,
-        body: body !== undefined ? JSON.stringify(body) : undefined,
-        signal: controller.signal,
-      });
-
-      const rawText = await response.text();
-      const elapsedMs = Math.round(performance.now() - started);
-      let parsed: Record<string, unknown> | null = null;
-      if (rawText.trim().length > 0) {
-        try {
-          parsed = JSON.parse(rawText) as Record<string, unknown>;
-        } catch {
-          parsed = null;
-        }
-      }
-
-      if (!response.ok) {
-        const errObj =
-          parsed && typeof parsed.error === "object" && parsed.error !== null
-            ? (parsed.error as Record<string, unknown>)
-            : parsed;
-        const code =
-          typeof errObj?.code === "string"
-            ? errObj.code
-            : `http_${response.status}`;
-        const message =
-          typeof errObj?.message === "string"
-            ? errObj.message
-            : `B3IQ ${method} ${endpoint} failed with HTTP ${response.status}`;
-        throw new B3iqApiError({
-          status: response.status,
-          code,
-          endpoint,
-          message,
-          detail: rawText.slice(0, 500),
+      try {
+        const response = await fetch(url, {
+          method,
+          headers,
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+          signal: controller.signal,
         });
-      }
 
-      return { data: (parsed ?? {}) as T, elapsedMs };
-    } catch (err) {
-      if (err instanceof B3iqApiError) {
-        throw err;
+        const rawText = await response.text();
+        const elapsedMs = Math.round(performance.now() - started);
+
+        if (TRANSIENT_RETRY_STATUSES.has(response.status) && attempt < maxRetries) {
+          const retryAfter = parseRetryAfterMs(response.headers.get("retry-after"));
+          const delayMs = retryAfter !== null ? retryAfter : this.retryDelaysMs[attempt];
+          await sleepMs(delayMs);
+          continue;
+        }
+
+        let parsed: Record<string, unknown> | null = null;
+        if (rawText.trim().length > 0) {
+          try {
+            parsed = JSON.parse(rawText) as Record<string, unknown>;
+          } catch {
+            parsed = null;
+          }
+        }
+
+        if (!response.ok) {
+          const errObj =
+            parsed && typeof parsed.error === "object" && parsed.error !== null
+              ? (parsed.error as Record<string, unknown>)
+              : parsed;
+          const code =
+            typeof errObj?.code === "string"
+              ? errObj.code
+              : `http_${response.status}`;
+          const rawMessage =
+            typeof errObj?.message === "string"
+              ? errObj.message
+              : `B3IQ ${method} ${endpoint} failed with HTTP ${response.status}`;
+          const message = formatErrorMessage(response.status, code, rawMessage);
+          throw new B3iqApiError({
+            status: response.status,
+            code,
+            endpoint,
+            message,
+            detail: rawText.slice(0, 500),
+          });
+        }
+
+        return { data: (parsed ?? {}) as T, elapsedMs };
+      } catch (err) {
+        if (err instanceof B3iqApiError) {
+          throw err;
+        }
+        const isAbort = err instanceof Error && err.name === "AbortError";
+        throw new B3iqApiError({
+          status: isAbort ? 504 : 502,
+          code: isAbort ? "upstream_timeout" : "upstream_unreachable",
+          endpoint,
+          message: isAbort
+            ? `B3IQ request timed out calling ${endpoint} (${this.config.b3iqApiUrl})`
+            : `Failed to reach B3IQ gateway at ${this.config.b3iqApiUrl}${endpoint}: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      } finally {
+        clearTimeout(timer);
       }
-      const isAbort = err instanceof Error && err.name === "AbortError";
-      throw new B3iqApiError({
-        status: isAbort ? 504 : 502,
-        code: isAbort ? "upstream_timeout" : "upstream_unreachable",
-        endpoint,
-        message: isAbort
-          ? `B3IQ request timed out calling ${endpoint} (${this.config.b3iqApiUrl})`
-          : `Failed to reach B3IQ gateway at ${this.config.b3iqApiUrl}${endpoint}: ${err instanceof Error ? err.message : String(err)}`,
-      });
-    } finally {
-      clearTimeout(timer);
     }
+
+    throw new B3iqApiError({
+      status: 503,
+      code: "retry_exhausted",
+      endpoint,
+      message: `B3IQ ${method} ${endpoint} failed after retries`,
+    });
   }
 
   async visionScrape(url: string): Promise<VisionScrapeEvidence> {
@@ -256,6 +338,7 @@ export class B3iqClient {
     }
 
     let sandboxId: string | null = null;
+    let cleanedUp = false;
     const started = performance.now();
     let result: SandboxDiagnosticEvidence | null = null;
     let thrown: unknown = null;
@@ -271,6 +354,8 @@ export class B3iqClient {
           timeout_s: 120,
           egress: { mode: "deny" },
           metadata: {
+            "b3iq.item": "sandbox/probe",
+            "b3iq.app": "b3-incident-warroom",
             app: "incident-warroom",
             role: "probe",
           },
@@ -333,14 +418,22 @@ export class B3iqClient {
       if (sandboxId) {
         try {
           await this.requestJson("DELETE", `/v1/sandboxes/${encodeURIComponent(sandboxId)}`, undefined, 10000);
+          cleanedUp = true;
           if (result) result.cleaned_up = true;
         } catch {
+          cleanedUp = false;
           if (result) result.cleaned_up = false;
         }
       }
     }
 
-    if (thrown) throw thrown;
+    if (thrown) {
+      if (thrown instanceof B3iqApiError) {
+        thrown.sandboxId = sandboxId;
+        thrown.cleanedUp = cleanedUp;
+      }
+      throw thrown;
+    }
     return result!;
   }
 
@@ -587,10 +680,11 @@ export class B3iqClient {
           detail: res.ok ? "Delivered to Slack webhook" : `HTTP ${res.status}`,
         });
       } catch (err) {
+        const rawMsg = err instanceof Error ? err.message : String(err);
         channels.push({
           channel: "slack-webhook",
           ok: false,
-          detail: err instanceof Error ? err.message : String(err),
+          detail: `${rawMsg} — outbound webhook requests are blocked when service egress is set to deny; use ALERT_ACTION_REF (B3IQ Action Pack) or allowlist the webhook host in b3iq.yaml.`,
         });
       }
     }
@@ -608,10 +702,11 @@ export class B3iqClient {
           detail: res.ok ? "Delivered to Discord webhook" : `HTTP ${res.status}`,
         });
       } catch (err) {
+        const rawMsg = err instanceof Error ? err.message : String(err);
         channels.push({
           channel: "discord-webhook",
           ok: false,
-          detail: err instanceof Error ? err.message : String(err),
+          detail: `${rawMsg} — outbound webhook requests are blocked when service egress is set to deny; use ALERT_ACTION_REF (B3IQ Action Pack) or allowlist the webhook host in b3iq.yaml.`,
         });
       }
     }
