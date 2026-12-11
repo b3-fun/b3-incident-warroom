@@ -1148,12 +1148,13 @@ async function checkMonitorById(id) {
     });
     const label = outcome.check.status === "healthy" ? "Online" : capitalize(outcome.check.status);
     if (outcome.incident) {
-      showToast(
-        outcome.deduplicated
-          ? `${outcome.monitor.name}: ${label} (updated active incident)`
-          : `${outcome.monitor.name}: ${label} — opened new incident`,
-        outcome.check.status === "healthy" ? "ok" : "error",
-      );
+      const msg =
+        outcome.check.status === "healthy"
+          ? `${outcome.monitor.name}: Online (recovery logged on active incident)`
+          : outcome.deduplicated
+            ? `${outcome.monitor.name}: ${label} (updated active incident)`
+            : `${outcome.monitor.name}: ${label} — opened new incident`;
+      showToast(msg, outcome.check.status === "healthy" ? "ok" : "error");
       await refreshDashboard(outcome.incident.id);
     } else {
       showToast(

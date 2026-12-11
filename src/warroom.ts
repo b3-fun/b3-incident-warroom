@@ -193,6 +193,7 @@ export class WarRoomEngine {
           data: { http_status: scrape.status_code, latency_ms: scrape.latency_ms },
         });
         incident = this.store.getIncident(active.id);
+        deduplicated = true;
       }
     }
 
