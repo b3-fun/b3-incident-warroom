@@ -496,7 +496,7 @@ export function createApp(engine: WarRoomEngine): Hono {
           remediation_steps: [{ title: "Verify origin", detail: "Check origin health" }],
           reproduction_commands: ["curl -i https://example.com/"],
           prevention_actions: ["Add synthetic probe"],
-          model: "b3iq/default",
+          model: "b3os/default",
           generated_at: now,
         },
         alert: null,

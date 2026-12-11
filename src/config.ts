@@ -43,9 +43,13 @@ function cleanOptional(value: string | undefined): string | null {
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): WarRoomConfig {
   const dataDir = path.resolve(env.DATA_DIR?.trim() || "./data");
-  const apiUrl = (env.B3IQ_API_URL?.trim() || "http://127.0.0.1:7700").replace(/\/+$/, "");
+  const apiUrl = (
+    env.B3IQ_API_URL?.trim() ||
+    env.B3OS_API_URL?.trim() ||
+    "http://127.0.0.1:7700"
+  ).replace(/\/+$/, "");
   const apiKey = env.B3IQ_API_KEY?.trim() || "in-sandbox";
-  const model = env.B3IQ_MODEL?.trim() || "b3iq/default";
+  const model = env.B3IQ_MODEL?.trim() || env.B3OS_MODEL?.trim() || "b3os/default";
 
   return {
     port: parsePositiveInt(env.PORT, 8000) || 8000,

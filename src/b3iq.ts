@@ -192,6 +192,7 @@ export class B3iqClient {
       {
         url,
         viewport: { width: 1280, height: 800 },
+        dpr: 1,
         format: "png",
         timeout_ms: Math.min(this.config.probeTimeoutMs, 25000),
       },
@@ -253,8 +254,9 @@ export class B3iqClient {
           vcpu: 1,
           memory_mib: 512,
           timeout_s: 120,
+          egress: { mode: "deny" },
           metadata: {
-            app: "b3-incident-warroom",
+            app: "incident-warroom",
             role: "probe",
           },
         },

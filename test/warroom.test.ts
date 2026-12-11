@@ -101,6 +101,8 @@ function startMockB3iqServer(): Promise<{
       }
 
       if (method === "POST" && reqPath === "/v1/render/screenshots") {
+        assert.equal("device_scale_factor" in body, false, "must use dpr, not device_scale_factor");
+        assert.equal(body.dpr, 1);
         const targetUrl = String(body.url || "https://example.com/");
         return send(200, {
           id: "shot_01test00000000000000000001",
@@ -131,6 +133,10 @@ function startMockB3iqServer(): Promise<{
       }
 
       if (method === "POST" && reqPath === "/v1/sandboxes") {
+        assert.equal(body.template, "base");
+        assert.equal(body.vcpu, 1);
+        assert.equal(body.memory_mib, 512);
+        assert.deepEqual(body.egress, { mode: "deny" });
         sbxSeq++;
         const id = `sbx_01test0000000000000000000${sbxSeq}`;
         state.createdSandboxes.push(id);
@@ -212,7 +218,7 @@ function startMockB3iqServer(): Promise<{
       if (method === "POST" && reqPath === "/v1/infer/chat/completions") {
         return send(200, {
           id: "chatcmpl_mock_01",
-          model: String(body.model || "b3iq/default"),
+          model: String(body.model || "b3os/default"),
           choices: [
             {
               index: 0,
@@ -302,7 +308,7 @@ describe("b3-incident-warroom integration & unit tests", () => {
       DATA_DIR: tmpDir,
       B3IQ_API_URL: mockB3iq.url,
       B3IQ_API_KEY: "in-sandbox",
-      B3IQ_MODEL: "b3iq/default",
+      B3IQ_MODEL: "b3os/default",
       DEMO_MODE: "0",
       SEED_DEFAULT_MONITORS: "0",
     });
@@ -572,7 +578,7 @@ describe("b3-incident-warroom integration & unit tests", () => {
       assert.ok(detail.events.length >= 2);
       const overview = reopen.getOverviewMetrics({
         mode: "live",
-        model: "b3iq/default",
+        model: "b3os/default",
         alertsConfigured: false,
       });
       assert.ok(overview.resolved_incidents >= 1);

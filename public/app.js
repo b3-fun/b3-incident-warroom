@@ -8,6 +8,7 @@ const state = {
   activeIncident: null,
   activeTab: "rca",
   sse: null,
+  pollTimer: null,
   busyMonitorIds: new Set(),
 };
 
@@ -56,6 +57,7 @@ function showToast(message, tone = "info") {
 
 async function apiJson(path, options = {}) {
   const res = await fetch(path, {
+    cache: "no-store",
     headers: {
       Accept: "application/json",
       ...(options.body ? { "Content-Type": "application/json" } : {}),
@@ -674,12 +676,24 @@ function disconnectSse() {
     state.sse.close();
     state.sse = null;
   }
+  if (state.pollTimer) {
+    clearInterval(state.pollTimer);
+    state.pollTimer = null;
+  }
 }
 
 function connectIncidentStream(incidentId) {
   disconnectSse();
   const es = new EventSource(`./api/incidents/${encodeURIComponent(incidentId)}/stream`);
   state.sse = es;
+  let settled = false;
+
+  const finishStream = async () => {
+    if (settled) return;
+    settled = true;
+    disconnectSse();
+    await refreshDashboard(incidentId);
+  };
 
   es.addEventListener("snapshot", (ev) => {
     try {
@@ -722,14 +736,38 @@ function connectIncidentStream(incidentId) {
     }
   });
 
-  es.addEventListener("done", async () => {
-    disconnectSse();
-    await refreshDashboard(incidentId);
+  es.addEventListener("done", () => {
+    void finishStream();
   });
 
   es.onerror = () => {
-    disconnectSse();
+    if (state.sse) {
+      state.sse.close();
+      state.sse = null;
+    }
   };
+
+  // Lightweight polling fallback guarantees live pipeline updates even behind SSE-buffering proxies.
+  state.pollTimer = setInterval(async () => {
+    if (settled) {
+      disconnectSse();
+      return;
+    }
+    try {
+      const res = await apiJson(`./api/incidents/${encodeURIComponent(incidentId)}`);
+      const detail = res?.incident;
+      if (!detail) return;
+      if (detail.id === state.selectedIncidentId) {
+        state.activeIncident = detail;
+        renderActiveWarRoom();
+      }
+      if (detail.triage_state === "completed" || detail.triage_state === "failed") {
+        await finishStream();
+      }
+    } catch {
+      // Ignore transient poll failures while triage is running
+    }
+  }, 750);
 }
 
 async function selectIncident(id) {
@@ -764,11 +802,13 @@ async function refreshDashboard(selectId = null) {
     renderMonitors();
     renderIncidentsList();
 
+    const latestRich =
+      state.incidents.find((i) => i.triage_state === "completed") || state.incidents[0];
     const targetId =
       selectId ||
       (state.selectedIncidentId && state.incidents.some((i) => i.id === state.selectedIncidentId)
         ? state.selectedIncidentId
-        : state.incidents[0]?.id || null);
+        : latestRich?.id || null);
 
     if (targetId) {
       await selectIncident(targetId);
