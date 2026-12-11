@@ -83,7 +83,7 @@ async function apiJson(path, options = {}) {
 
 /* Theme management synced with <meta name="color-scheme"> and cross-tab storage */
 function applyTheme(theme) {
-  const next = theme === "light" ? "light" : "dark";
+  const next = theme === "dark" ? "dark" : "light";
   document.documentElement.dataset.theme = next;
   const meta = document.querySelector('meta[name="color-scheme"]');
   if (meta) meta.content = next;
@@ -96,8 +96,8 @@ function applyTheme(theme) {
 
 function initThemeToggle() {
   $("theme-toggle").addEventListener("click", () => {
-    const current = document.documentElement.dataset.theme === "light" ? "light" : "dark";
-    applyTheme(current === "light" ? "dark" : "light");
+    const current = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+    applyTheme(current === "dark" ? "light" : "dark");
   });
   window.addEventListener("storage", (e) => {
     if (e.key === "warroom-theme" && (e.newValue === "light" || e.newValue === "dark")) {
@@ -161,17 +161,17 @@ function renderSparklineSvg(checks, slaMs) {
       const y = height - h;
       const color =
         chk.status === "down"
-          ? "#e05252"
+          ? "#ff354c"
           : chk.status === "degraded"
-            ? "#e2a03f"
-            : "#34b37e";
+            ? "#ffb800"
+            : "#00c85a";
       const label = `${chk.status.toUpperCase()} · HTTP ${chk.http_status ?? "ERR"} · ${Math.round(chk.latency_ms)}ms`;
       return `<rect x="${x}" y="${y.toFixed(1)}" width="${barWidth.toFixed(1)}" height="${h.toFixed(1)}" rx="1.5" fill="${color}"><title>${escapeHtml(label)}</title></rect>`;
     })
     .join("");
 
   return `<svg class="sparkline-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Recent check latency sparkline">
-    <line x1="0" y1="${slaY.toFixed(1)}" x2="${width}" y2="${slaY.toFixed(1)}" stroke="#9496a8" stroke-opacity="0.45" stroke-dasharray="2 3" stroke-width="1"/>
+    <line x1="0" y1="${slaY.toFixed(1)}" x2="${width}" y2="${slaY.toFixed(1)}" stroke="#a1a1aa" stroke-opacity="0.55" stroke-dasharray="2 3" stroke-width="1"/>
     ${bars}
   </svg>`;
 }

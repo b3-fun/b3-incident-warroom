@@ -526,6 +526,12 @@ export function createApp(engine: WarRoomEngine): Hono {
     return c.body(readStaticFile("index.html"));
   });
 
+  app.get("/b3iq-ui.css", (c) => {
+    c.header("Content-Type", "text/css; charset=utf-8");
+    c.header("Cache-Control", "private, no-cache");
+    return c.body(readStaticFile("b3iq-ui.css"));
+  });
+
   app.get("/styles.css", (c) => {
     c.header("Content-Type", "text/css; charset=utf-8");
     c.header("Cache-Control", "private, no-cache");

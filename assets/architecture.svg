@@ -1,121 +1,124 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="320" viewBox="0 0 960 320" fill="none" role="img" aria-label="Incident War Room B3IQ Architecture">
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="300" viewBox="0 0 960 300" fill="none" role="img" aria-label="Incident War Room B3IQ Architecture">
   <title>Incident War Room B3IQ Architecture</title>
   <defs>
-    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#4f75ff"/>
+    <marker id="arrow-cobalt" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#306aff"/>
     </marker>
-    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#6474a8"/>
+    <marker id="arrow-zinc" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#71717a"/>
     </marker>
   </defs>
 
-  <!-- Outer Dark Slate Canvas -->
-  <rect x="0.5" y="0.5" width="959" height="319" rx="16" fill="#0b1020" stroke="#1f2a4a" stroke-width="1"/>
+  <!-- Outer Light Zinc Canvas -->
+  <rect x="0.5" y="0.5" width="959" height="299" rx="16" fill="#f4f4f5" stroke="#e4e4e7" stroke-width="1"/>
 
-  <!-- Header Bar -->
-  <rect x="24" y="18" width="22" height="22" rx="6" fill="#2450ff"/>
-  <path d="M28.5 29.8h3.2l1.8-4.5 2.4 7.4 1.8-3h2.8" stroke="#ffffff" stroke-width="1.6" stroke-linecap="square" fill="none"/>
-  <text x="56" y="33" fill="#f1f5ff" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" letter-spacing="0.06em">INCIDENT WAR ROOM</text>
-  <text x="224" y="33" fill="#7d89b0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500">B3IQ Architecture · Always-On SRE Triage &amp; Postmortem Service</text>
+  <!-- Top Header Bar -->
+  <rect x="24" y="14" width="28" height="28" rx="7" fill="#306aff"/>
+  <g transform="translate(38 28) scale(0.076) translate(-160.41 -103.17)">
+    <path d="M231.076 91.958H237.162C243.305 91.958 247.826 91.4364 250.724 90.3931C253.738 89.3499 255.244 86.51 255.244 81.8734C255.244 76.5413 254.201 73.0638 252.115 71.441C250.028 69.7023 245.45 68.8329 238.379 68.8329H236.814L219.246 68.3113L204.287 68.8329C199.187 68.8329 195.303 69.7602 192.637 71.6149C190.087 73.3536 188.812 76.6572 188.812 81.5256V84.6553H156.124C156.124 70.7455 158.326 61.1245 162.731 55.7924C167.252 50.4603 174.265 47.3886 183.77 46.5772C193.391 45.6498 198.671 45.1282 203.076 45.0123C207.597 44.7805 213.393 44.6646 220.463 44.6646H225.158L250.376 45.1862C263.59 45.1862 273.153 47.4465 279.065 51.9672C285.093 56.372 288.106 64.9497 288.106 77.7004C288.106 81.4097 287.875 84.5394 287.411 87.0895C286.947 89.6397 285.904 92.1319 284.281 94.5661C282.774 96.8844 279.876 98.797 275.588 100.304C270.487 101.695 266.894 102.68 264.807 103.26C274.892 104.419 281.789 106.737 285.498 110.215C289.208 113.576 291.062 120.241 291.062 130.21C291.062 140.411 288.164 148.235 282.369 153.683C276.689 159.015 264.46 161.681 245.681 161.681H219.942L199.418 161.507C184.118 161.507 172.932 159.421 165.861 155.248C158.906 150.959 155.428 141.628 155.428 127.254L155.776 120.995H187.595C187.595 127.138 188.638 131.485 190.725 134.035C192.811 136.469 196.868 137.687 202.896 137.687L221.333 137.86H239.074L243.073 138.034C247.594 138.034 251.187 137.281 253.853 135.774C256.635 134.267 258.026 131.311 258.026 126.906C258.026 122.038 256.925 118.734 254.723 116.996C252.52 115.141 248.927 114.214 243.943 114.214L235.423 114.388H209.336V91.958H231.076Z" fill="#ffffff"/>
+    <path d="M29.7458 45.4004H125.369C138.707 45.4004 145.983 46.613 152.046 49.5579C161.4 54.4083 165.211 62.2037 165.211 76.9282C165.211 91.6527 160.014 99.7944 149.101 101.873C160.014 104.731 165.038 113.306 165.038 130.11C165.038 146.913 161.227 152.11 152.046 156.96C146.676 159.732 138.707 160.944 125.369 160.944H29.7458V45.4004ZM114.455 91.4794C121.211 91.4794 123.636 91.133 125.888 90.0936C128.66 88.5345 130.392 85.4164 130.392 81.4321C130.392 77.4478 128.14 73.2903 124.329 71.9045C122.077 71.2116 120.345 71.0384 113.589 71.0384H64.0453V91.4794H114.455ZM114.455 135.133C121.211 135.133 123.636 134.787 125.888 133.747C128.66 132.188 130.392 129.07 130.392 125.086C130.392 121.102 128.14 116.944 124.329 115.558C122.077 114.865 120.345 114.692 113.589 114.692H64.0453V135.133H114.455Z" fill="#ffffff"/>
+  </g>
+  <text x="62" y="26" fill="#111114" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="700" letter-spacing="-0.02em">Incident War Room</text>
+  <text x="62" y="40" fill="#71717a" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" font-weight="500">B3IQ Architecture · Always-On SRE Triage &amp; Postmortem Service</text>
 
-  <rect x="752" y="18" width="96" height="22" rx="11" fill="#2450ff"/>
-  <text x="800" y="32.5" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="600">egress: deny</text>
-  <rect x="856" y="18" width="80" height="22" rx="11" fill="#131e3d" stroke="#283868" stroke-width="1"/>
-  <text x="896" y="32.5" text-anchor="middle" fill="#9db4ff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="600">0 secrets</text>
+  <rect x="744" y="17" width="96" height="22" rx="4" fill="#e8f3ff" stroke="#b3d6ff" stroke-width="1"/>
+  <text x="792" y="31.5" text-anchor="middle" fill="#0c3eff" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="600">egress: deny</text>
+  <rect x="848" y="17" width="88" height="22" rx="4" fill="#edfff4" stroke="#6ceca3" stroke-width="1"/>
+  <text x="892" y="31.5" text-anchor="middle" fill="#006f31" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="600">0 secrets</text>
 
   <!-- Column 1: Client / UI -->
-  <rect x="24" y="60" width="164" height="224" rx="12" fill="#10172d" stroke="#223059" stroke-width="1"/>
-  <rect x="36" y="72" width="82" height="18" rx="9" fill="#1a274d"/>
-  <text x="77" y="84" text-anchor="middle" fill="#9db4ff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5" font-weight="600">CLIENT / UI</text>
-  <text x="36" y="110" fill="#eef2ff" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="13.5" font-weight="700">SRE War Room</text>
-  <text x="36" y="126" fill="#8894ba" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="10.5">Browser · Port 8000</text>
+  <rect x="24" y="54" width="166" height="214" rx="12" fill="#ffffff" stroke="#e4e4e7" stroke-width="1"/>
+  <rect x="32" y="62" width="150" height="36" rx="8" fill="#fafafa" stroke="#ececee" stroke-width="1"/>
+  <text x="42" y="76" fill="#71717a" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="9.5" font-weight="600">Client / UI</text>
+  <text x="42" y="91" fill="#111114" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" font-weight="700">SRE War Room</text>
 
-  <rect x="36" y="140" width="140" height="32" rx="7" fill="#151f3d" stroke="#263563" stroke-width="1"/>
-  <text x="46" y="155" fill="#dce4ff" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="10.5" font-weight="600">SLO &amp; Sparklines</text>
-  <text x="46" y="167" fill="#7d89b0" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">24h uptime · MTTR</text>
+  <rect x="32" y="106" width="150" height="34" rx="7" fill="#fafafa" stroke="#e4e4e7" stroke-width="1"/>
+  <text x="42" y="120" fill="#111114" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" font-weight="600">SLO &amp; Sparklines</text>
+  <text x="42" y="133" fill="#71717a" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5">24h uptime · MTTR</text>
 
-  <rect x="36" y="180" width="140" height="32" rx="7" fill="#151f3d" stroke="#263563" stroke-width="1"/>
-  <text x="46" y="195" fill="#dce4ff" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="10.5" font-weight="600">Live Triage Stream</text>
-  <text x="46" y="207" fill="#7d89b0" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">5-stage SSE + poll</text>
+  <rect x="32" y="147" width="150" height="34" rx="7" fill="#fafafa" stroke="#e4e4e7" stroke-width="1"/>
+  <text x="42" y="161" fill="#111114" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" font-weight="600">Live Triage Stream</text>
+  <text x="42" y="174" fill="#71717a" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5">5-stage SSE + poll</text>
 
-  <rect x="36" y="220" width="140" height="32" rx="7" fill="#151f3d" stroke="#263563" stroke-width="1"/>
-  <text x="46" y="235" fill="#dce4ff" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="10.5" font-weight="600">RCA &amp; Postmortem</text>
-  <text x="46" y="247" fill="#7d89b0" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">Ack · Resolve · .md</text>
+  <rect x="32" y="188" width="150" height="34" rx="7" fill="#fafafa" stroke="#e4e4e7" stroke-width="1"/>
+  <text x="42" y="202" fill="#111114" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" font-weight="600">RCA &amp; Postmortem</text>
+  <text x="42" y="215" fill="#71717a" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5">Ack · Resolve · .md</text>
 
-  <text x="36" y="272" fill="#6d7aa4" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">Relative URLs · No CDN</text>
+  <text x="36" y="250" fill="#71717a" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5">Port 8000 · Relative URLs</text>
 
   <!-- Arrow 1 -> 2 -->
-  <line x1="188" y1="172" x2="218" y2="172" stroke="#4f75ff" stroke-width="1.6" marker-end="url(#arrow-blue)"/>
+  <line x1="190" y1="161" x2="218" y2="161" stroke="#306aff" stroke-width="1.6" marker-end="url(#arrow-cobalt)"/>
 
   <!-- Column 2: Service MicroVM -->
-  <rect x="222" y="60" width="200" height="224" rx="12" fill="#101936" stroke="#2450ff" stroke-width="1.5"/>
-  <rect x="234" y="72" width="112" height="18" rx="9" fill="#2450ff"/>
-  <text x="290" y="84" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5" font-weight="700">SERVICE MICROVM</text>
-  <text x="234" y="110" fill="#ffffff" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="13.5" font-weight="700">warroom (Node/Hono)</text>
-  <text x="234" y="126" fill="#9db4ff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10">base · 2 vCPU · 2048 MiB</text>
+  <rect x="222" y="54" width="200" height="214" rx="12" fill="#ffffff" stroke="#306aff" stroke-width="1.3"/>
+  <rect x="230" y="62" width="184" height="40" rx="8" fill="#fafafa" stroke="#ececee" stroke-width="1"/>
+  <text x="240" y="76" fill="#0c3eff" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="9.5" font-weight="700">Service MicroVM</text>
+  <text x="404" y="76" text-anchor="end" fill="#71717a" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5">2 vCPU · 2 GiB</text>
+  <text x="240" y="93" fill="#111114" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" font-weight="700">warroom (Node/Hono)</text>
 
-  <rect x="234" y="140" width="176" height="58" rx="8" fill="#152044" stroke="#2a3d75" stroke-width="1"/>
-  <text x="244" y="157" fill="#e8eeff" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11" font-weight="600">Triage Engine</text>
-  <text x="244" y="173" fill="#8fa0cc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="10">Incident dedup + SLA rules</text>
-  <text x="244" y="187" fill="#8fa0cc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="10">Lifecycle timeline + export</text>
+  <rect x="230" y="110" width="184" height="62" rx="8" fill="#fafafa" stroke="#e4e4e7" stroke-width="1"/>
+  <text x="240" y="128" fill="#111114" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" font-weight="700">Triage Engine</text>
+  <text x="240" y="144" fill="#5f5f67" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10">Incident dedup + SLA rules</text>
+  <text x="240" y="159" fill="#5f5f67" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10">Lifecycle timeline + export</text>
 
   <!-- Volume Box inside Service MicroVM -->
-  <rect x="234" y="210" width="176" height="60" rx="8" fill="#0d152e" stroke="#2e4a7d" stroke-width="1" stroke-dasharray="3 2"/>
-  <rect x="244" y="220" width="76" height="16" rx="8" fill="#1a2c54"/>
-  <text x="282" y="231" text-anchor="middle" fill="#7dd3fc" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9" font-weight="600">VOLUME /data</text>
-  <text x="328" y="231" fill="#7d89b0" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">2 GiB</text>
-  <text x="244" y="248" fill="#dce4ff" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="10.5" font-weight="600">SQLite WAL (warroom.db)</text>
-  <text x="244" y="261" fill="#7d89b0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="9.5">Monitors, checks, incidents</text>
+  <rect x="230" y="180" width="184" height="78" rx="8" fill="#fafafa" stroke="#d4d4d8" stroke-width="1" stroke-dasharray="3 2"/>
+  <rect x="240" y="190" width="84" height="18" rx="4" fill="#e8f3ff" stroke="#b3d6ff" stroke-width="1"/>
+  <text x="282" y="202" text-anchor="middle" fill="#0c3eff" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9" font-weight="600">VOLUME /data</text>
+  <text x="404" y="202" text-anchor="end" fill="#71717a" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5">2 GiB</text>
+  <text x="240" y="226" fill="#111114" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" font-weight="600">SQLite WAL (warroom.db)</text>
+  <text x="240" y="242" fill="#71717a" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="9.5">Monitors, checks, incidents</text>
 
   <!-- Arrow 2 -> 3 -->
-  <line x1="422" y1="172" x2="452" y2="172" stroke="#4f75ff" stroke-width="1.6" marker-end="url(#arrow-blue)"/>
+  <line x1="422" y1="161" x2="450" y2="161" stroke="#306aff" stroke-width="1.6" marker-end="url(#arrow-cobalt)"/>
 
   <!-- Column 3: B3IQ Local Runtime Gateway -->
-  <rect x="456" y="110" width="130" height="124" rx="12" fill="#121f48" stroke="#2450ff" stroke-width="1.5"/>
-  <rect x="468" y="122" width="106" height="18" rx="9" fill="#2450ff"/>
-  <text x="521" y="134" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5" font-weight="700">B3IQ RUNTIME</text>
-  <text x="521" y="160" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">127.0.0.1:7700</text>
-  <text x="521" y="177" text-anchor="middle" fill="#9db4ff" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="10">vsock Runtime Grant</text>
-  <line x1="472" y1="190" x2="570" y2="190" stroke="#263b7a" stroke-width="1"/>
-  <text x="521" y="206" text-anchor="middle" fill="#8894ba" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">spend_cap: $25</text>
-  <text x="521" y="220" text-anchor="middle" fill="#63d69c" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">no external keys</text>
+  <rect x="454" y="96" width="134" height="130" rx="12" fill="#ffffff" stroke="#306aff" stroke-width="1.3"/>
+  <rect x="462" y="104" width="118" height="24" rx="6" fill="#e8f3ff" stroke="#b3d6ff" stroke-width="1"/>
+  <text x="521" y="120" text-anchor="middle" fill="#0c3eff" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="700">B3IQ Runtime</text>
+  <text x="521" y="147" text-anchor="middle" fill="#111114" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="700">127.0.0.1:7700</text>
+  <text x="521" y="163" text-anchor="middle" fill="#5f5f67" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="9.5">vsock Runtime Grant</text>
+  <line x1="468" y1="175" x2="574" y2="175" stroke="#e4e4e7" stroke-width="1"/>
+  <text x="521" y="191" text-anchor="middle" fill="#71717a" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5">spend_cap: $25</text>
+  <rect x="472" y="199" width="98" height="18" rx="4" fill="#edfff4" stroke="#6ceca3" stroke-width="1"/>
+  <text x="521" y="211" text-anchor="middle" fill="#006f31" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9" font-weight="600">0 external keys</text>
 
-  <!-- Fan-out Connectors from Gateway to 4 Primitive Cards -->
-  <path d="M 586 172 C 606 172, 604 85, 622 85" stroke="#4f75ff" stroke-width="1.5" fill="none" marker-end="url(#arrow-blue)"/>
-  <path d="M 586 172 C 606 172, 604 143, 622 143" stroke="#4f75ff" stroke-width="1.5" fill="none" marker-end="url(#arrow-blue)"/>
-  <path d="M 586 172 C 606 172, 604 201, 622 201" stroke="#6474a8" stroke-width="1.4" fill="none" marker-end="url(#arrow-slate)"/>
-  <path d="M 586 172 C 606 172, 604 259, 622 259" stroke="#6474a8" stroke-width="1.4" fill="none" marker-end="url(#arrow-slate)"/>
+  <!-- Fan-out Connectors -->
+  <path d="M 588 161 C 607 161, 606 78, 622 78" stroke="#306aff" stroke-width="1.5" fill="none" marker-end="url(#arrow-cobalt)"/>
+  <path d="M 588 161 C 607 161, 606 133, 622 133" stroke="#306aff" stroke-width="1.5" fill="none" marker-end="url(#arrow-cobalt)"/>
+  <path d="M 588 161 C 607 161, 606 188, 622 188" stroke="#71717a" stroke-width="1.4" fill="none" marker-end="url(#arrow-zinc)"/>
+  <path d="M 588 161 C 607 161, 606 243, 622 243" stroke="#71717a" stroke-width="1.4" fill="none" marker-end="url(#arrow-zinc)"/>
 
   <!-- Column 4: 4 B3IQ Primitive Groups -->
   <!-- Primitive 1: Vision + Render -->
-  <rect x="626" y="60" width="310" height="50" rx="10" fill="#10172d" stroke="#243563" stroke-width="1"/>
-  <text x="640" y="80" fill="#eef2ff" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5" font-weight="700">Vision &amp; Render Capture</text>
-  <rect x="846" y="68" width="78" height="16" rx="8" fill="#1a274d"/>
-  <text x="885" y="79" text-anchor="middle" fill="#9db4ff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9" font-weight="600">PNG · DPR1</text>
-  <text x="640" y="98" fill="#8894ba" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">/v1/vision/scrape · /v1/render/screenshots</text>
+  <rect x="626" y="54" width="310" height="48" rx="10" fill="#ffffff" stroke="#e4e4e7" stroke-width="1"/>
+  <text x="640" y="74" fill="#111114" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" font-weight="700">Vision &amp; Render Capture</text>
+  <rect x="844" y="62" width="80" height="18" rx="4" fill="#fafafa" stroke="#e4e4e7" stroke-width="1"/>
+  <text x="884" y="74" text-anchor="middle" fill="#5f5f67" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9" font-weight="600">PNG · DPR1</text>
+  <text x="640" y="91" fill="#71717a" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5">/v1/vision/scrape · /v1/render/screenshots</text>
 
   <!-- Primitive 2: Ephemeral Firecracker Sandbox Probe -->
-  <rect x="626" y="118" width="310" height="50" rx="10" fill="#101936" stroke="#2450ff" stroke-width="1.2"/>
-  <text x="640" y="138" fill="#ffffff" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5" font-weight="700">sandbox/probe</text>
-  <rect x="838" y="126" width="86" height="16" rx="8" fill="#2450ff"/>
-  <text x="881" y="137" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9" font-weight="700">egress: deny</text>
-  <text x="640" y="156" fill="#9db4ff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">base · 1 vCPU · 512 MiB · traces · auto-rm</text>
+  <rect x="626" y="109" width="310" height="48" rx="10" fill="#ffffff" stroke="#306aff" stroke-width="1.2"/>
+  <text x="640" y="129" fill="#111114" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" font-weight="700">sandbox/probe</text>
+  <rect x="838" y="117" width="86" height="18" rx="4" fill="#e8f3ff" stroke="#b3d6ff" stroke-width="1"/>
+  <text x="881" y="129" text-anchor="middle" fill="#0c3eff" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9" font-weight="600">egress: deny</text>
+  <text x="640" y="146" fill="#5f5f67" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5">base · 1 vCPU · 512 MiB · traces · auto-rm</text>
 
   <!-- Primitive 3: Hacker News Outage Correlation + Health Cron -->
-  <rect x="626" y="176" width="310" height="50" rx="10" fill="#10172d" stroke="#243563" stroke-width="1"/>
-  <text x="640" y="196" fill="#eef2ff" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5" font-weight="700">HN Pack &amp; Cron Probe</text>
-  <rect x="844" y="184" width="80" height="16" rx="8" fill="#1a274d"/>
-  <text x="884" y="195" text-anchor="middle" fill="#9db4ff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9" font-weight="600">EVERY 15M</text>
-  <text x="640" y="214" fill="#8894ba" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">io.b3os/hacker-news · health-probe.yaml</text>
+  <rect x="626" y="164" width="310" height="48" rx="10" fill="#ffffff" stroke="#e4e4e7" stroke-width="1"/>
+  <text x="640" y="184" fill="#111114" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" font-weight="700">HN Pack &amp; Cron Probe</text>
+  <rect x="844" y="172" width="80" height="18" rx="4" fill="#edfff4" stroke="#6ceca3" stroke-width="1"/>
+  <text x="884" y="184" text-anchor="middle" fill="#006f31" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9" font-weight="600">EVERY 15M</text>
+  <text x="640" y="201" fill="#71717a" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5">io.b3os/hacker-news · health-probe.yaml</text>
 
   <!-- Primitive 4: Platform Inference -->
-  <rect x="626" y="234" width="310" height="50" rx="10" fill="#10172d" stroke="#243563" stroke-width="1"/>
-  <text x="640" y="254" fill="#eef2ff" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11.5" font-weight="700">Platform Inference</text>
-  <rect x="838" y="242" width="86" height="16" rx="8" fill="#1a274d"/>
-  <text x="881" y="253" text-anchor="middle" fill="#9db4ff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9" font-weight="600">b3os/default</text>
-  <text x="640" y="272" fill="#8894ba" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">/v1/infer/chat/completions · SEV1-SEV4</text>
+  <rect x="626" y="219" width="310" height="49" rx="10" fill="#ffffff" stroke="#e4e4e7" stroke-width="1"/>
+  <text x="640" y="239" fill="#111114" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" font-weight="700">Platform Inference</text>
+  <rect x="838" y="227" width="86" height="18" rx="4" fill="#e8f3ff" stroke="#b3d6ff" stroke-width="1"/>
+  <text x="881" y="239" text-anchor="middle" fill="#0c3eff" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9" font-weight="600">b3os/default</text>
+  <text x="640" y="256" fill="#71717a" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5">/v1/infer/chat/completions · SEV1-SEV4</text>
 
-  <!-- Subtle Footer Strip -->
-  <text x="24" y="305" fill="#5e6b94" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10">b3iq.yaml v1 · name: incident-warroom</text>
-  <text x="936" y="305" text-anchor="end" fill="#5e6b94" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10">Durable SQLite memory + multi-primitive forensics</text>
+  <!-- Footer Strip -->
+  <text x="24" y="286" fill="#71717a" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">b3iq.yaml v1 · name: incident-warroom</text>
+  <text x="936" y="286" text-anchor="end" fill="#71717a" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">Durable SQLite memory + multi-primitive forensics</text>
 </svg>
