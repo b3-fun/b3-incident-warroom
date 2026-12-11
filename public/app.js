@@ -11,8 +11,6 @@ const ICONS = {
     '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.75 8s2.3-4.25 6.25-4.25S14.25 8 14.25 8s-2.3 4.25-6.25 4.25S1.75 8 1.75 8Z"/><circle cx="8" cy="8" r="1.75"/></svg>',
   loader:
     '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M8 2.25a5.75 5.75 0 1 1-4.07 1.68"/></svg>',
-  dots:
-    '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="12.5" cy="8" r="1.2"/></svg>',
 };
 
 const state = {
@@ -191,12 +189,12 @@ async function apiJson(path, options = {}) {
   return data;
 }
 
-function closeAllMenus() {
-  for (const menu of document.querySelectorAll(".dropdown-menu")) {
-    menu.hidden = true;
-  }
-  for (const trigger of document.querySelectorAll('[aria-haspopup="menu"]')) {
-    trigger.setAttribute("aria-expanded", "false");
+function closeAllMenus(restoreFocus = false) {
+  for (const menu of document.querySelectorAll("details.b3-menu[open]")) {
+    menu.open = false;
+    if (restoreFocus) {
+      menu.querySelector("summary")?.focus();
+    }
   }
 }
 
@@ -285,16 +283,13 @@ function renderOverview() {
   const ov = state.overview;
   if (!ov) return;
 
-  const modePill = $("mode-pill");
-  const modeDot = $("mode-dot");
-  const modeText = $("mode-pill-text");
+  const modeStatus = $("mode-status");
+  const modeText = $("mode-status-text");
   if (ov.mode === "demo") {
-    modePill.dataset.tone = "warning";
-    modeDot.dataset.state = "warn";
+    modeStatus.dataset.tone = "warning";
     modeText.textContent = "Demo";
   } else {
-    modePill.dataset.tone = "success";
-    delete modeDot.dataset.state;
+    modeStatus.dataset.tone = "live";
     modeText.textContent = "Live";
   }
 
@@ -347,7 +342,7 @@ function renderMonitors() {
       const uptimeText = m.uptime_24h_pct !== null ? `${m.uptime_24h_pct}%` : "—";
       const checkedRel = m.last_checked_at ? formatRelTime(m.last_checked_at) : "never";
 
-      return `<li class="monitor-row" data-monitor-id="${escapeHtml(m.id)}">
+      return `<li class="monitor-row" tabindex="0" role="button" data-monitor-id="${escapeHtml(m.id)}" title="Inspect or triage ${escapeHtml(m.name)}">
         <div class="monitor-top">
           <div class="monitor-identity">
             <div class="monitor-name">${escapeHtml(m.name)}</div>
@@ -366,17 +361,6 @@ function renderMonitors() {
             <button type="button" class="b3-btn b3-btn-raised" data-size="xs" data-action="check" data-id="${escapeHtml(m.id)}" ${busy ? "disabled" : ""}>
               ${busy ? "Checking…" : "Check"}
             </button>
-            <div class="menu-wrap">
-              <button type="button" class="b3-btn b3-btn-raised" data-size="xs" data-icon data-menu-toggle="mon-menu-${escapeHtml(m.id)}" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for ${escapeHtml(m.name)}">
-                ${ICONS.dots}
-              </button>
-              <div class="dropdown-menu" id="mon-menu-${escapeHtml(m.id)}" role="menu" hidden>
-                <button type="button" class="dropdown-item" data-action="triage" data-id="${escapeHtml(m.id)}" role="menuitem">Run full triage</button>
-                <button type="button" class="dropdown-item" data-action="routine" data-id="${escapeHtml(m.id)}" role="menuitem">Trigger probe routine</button>
-                <div class="dropdown-divider" role="separator"></div>
-                <button type="button" class="dropdown-item is-danger" data-action="delete" data-id="${escapeHtml(m.id)}" role="menuitem">Delete monitor</button>
-              </div>
-            </div>
           </div>
         </div>
       </li>`;
@@ -445,7 +429,7 @@ function stageIconFor(status) {
 }
 
 function updateStageNode(stage, status, detail) {
-  const node = document.querySelector(`.stage-node[data-stage="${stage}"]`);
+  const node = document.querySelector(`.probe-tile[data-stage="${stage}"]`);
   if (!node) return;
   node.dataset.state = status;
   const iconEl = node.querySelector(`[data-stage-icon="${stage}"]`);
@@ -456,70 +440,84 @@ function updateStageNode(stage, status, detail) {
   }
 }
 
-function syncPipelineFromIncident(inc) {
+function buildProbeStages(inc) {
   const running = inc.triage_state === "running";
-  $("pipeline-state").textContent =
-    inc.triage_state === "running"
-      ? "Triage running…"
-      : inc.triage_state === "completed"
-        ? "Completed"
-        : inc.triage_state === "failed"
+  return [
+    {
+      stage: "vision",
+      label: "Vision",
+      status: inc.vision ? (inc.vision.error ? "error" : "ok") : running ? "running" : "idle",
+      detail: inc.vision
+        ? inc.vision.error
+          ? "Error"
+          : `HTTP ${inc.vision.status_code} · ${formatLatency(inc.vision.latency_ms)}`
+        : running
+          ? "Running"
+          : "—",
+    },
+    {
+      stage: "render",
+      label: "Render",
+      status: inc.screenshot ? (inc.screenshot.error ? "warn" : "ok") : "idle",
+      detail: inc.screenshot
+        ? inc.screenshot.error
+          ? "Skipped"
+          : `${inc.screenshot.width || 1280}×${inc.screenshot.height || 800}`
+        : running
+          ? "Queued"
+          : "—",
+    },
+    {
+      stage: "sandbox",
+      label: "Sandbox",
+      status: inc.sandbox ? (inc.sandbox.error ? "warn" : "ok") : "idle",
+      detail: inc.sandbox
+        ? inc.sandbox.error
           ? "Failed"
-          : "Not run";
-
-  if (inc.vision) {
-    updateStageNode(
-      "vision",
-      inc.vision.error ? "error" : "ok",
-      inc.vision.error ? "Error" : `HTTP ${inc.vision.status_code} · ${formatLatency(inc.vision.latency_ms)}`,
-    );
-  } else {
-    updateStageNode("vision", running ? "running" : "idle", running ? "Running" : "—");
-  }
-
-  if (inc.screenshot) {
-    updateStageNode(
-      "render",
-      inc.screenshot.error ? "warn" : "ok",
-      inc.screenshot.error ? "Skipped" : `${inc.screenshot.width || 1280}×${inc.screenshot.height || 800}`,
-    );
-  } else {
-    updateStageNode("render", "idle", running ? "Queued" : "—");
-  }
-
-  if (inc.sandbox) {
-    updateStageNode(
-      "sandbox",
-      inc.sandbox.error ? "warn" : "ok",
-      inc.sandbox.error ? "Failed" : `${Math.round(inc.sandbox.duration_ms)} ms`,
-    );
-  } else {
-    updateStageNode("sandbox", "idle", running ? "Queued" : "—");
-  }
-
-  if (inc.hn) {
-    updateStageNode(
-      "hn",
-      inc.hn.error ? "warn" : inc.hn.level === "high" || inc.hn.level === "medium" ? "warn" : "ok",
-      inc.hn.error ? "Skipped" : inc.hn.matched_count ? `${inc.hn.matched_count} hits` : "None",
-    );
-  } else {
-    updateStageNode("hn", "idle", running ? "Queued" : "—");
-  }
-
-  if (inc.rca) {
-    updateStageNode(
-      "rca",
-      inc.rca.fallback_used ? "warn" : "ok",
-      `${inc.rca.severity} · ${inc.rca.remediation_steps.length} steps`,
-    );
-  } else {
-    updateStageNode(
-      "rca",
-      inc.triage_state === "failed" ? "error" : "idle",
-      inc.triage_state === "failed" ? "Aborted" : running ? "Pending" : "—",
-    );
-  }
+          : `${Math.round(inc.sandbox.duration_ms)} ms`
+        : running
+          ? "Queued"
+          : "—",
+    },
+    {
+      stage: "hn",
+      label: "HN",
+      status: inc.hn
+        ? inc.hn.error
+          ? "warn"
+          : inc.hn.level === "high" || inc.hn.level === "medium"
+            ? "warn"
+            : "ok"
+        : "idle",
+      detail: inc.hn
+        ? inc.hn.error
+          ? "Skipped"
+          : inc.hn.matched_count
+            ? `${inc.hn.matched_count} hits`
+            : "None"
+        : running
+          ? "Queued"
+          : "—",
+    },
+    {
+      stage: "rca",
+      label: "RCA",
+      status: inc.rca
+        ? inc.rca.fallback_used
+          ? "warn"
+          : "ok"
+        : inc.triage_state === "failed"
+          ? "error"
+          : "idle",
+      detail: inc.rca
+        ? `${inc.rca.severity} · ${inc.rca.remediation_steps.length} steps`
+        : inc.triage_state === "failed"
+          ? "Aborted"
+          : running
+            ? "Pending"
+            : "—",
+    },
+  ];
 }
 
 function renderCodeBlock(cmd) {
@@ -541,7 +539,7 @@ function renderRcaTab(inc) {
     pane.innerHTML = `<div class="section-block">
       <h3>Summary</h3>
       <p>${escapeHtml(inc.symptom || "No automated root-cause analysis yet.")}</p>
-      <p class="meta-muted">Click "Re-run" above to capture HTTP telemetry, screenshots, isolated sandbox diagnostics, and remediation steps.</p>
+      <p class="meta-muted">Choose Actions → Re-run triage to capture HTTP telemetry, screenshots, sandbox diagnostics, and remediation steps.</p>
     </div>`;
     return;
   }
@@ -555,10 +553,11 @@ function renderRcaTab(inc) {
   const leadText = redundant
     ? (rca.probable_root_cause.length >= rca.summary.length ? rca.probable_root_cause : rca.summary)
     : rca.probable_root_cause;
-  const extraSummaryHtml =
-    !redundant && rca.summary && rca.summary.trim() !== rca.probable_root_cause.trim()
-      ? `<p>${escapeHtml(rca.summary)}</p>`
-      : "";
+  const impactText = (rca.impact || "").trim();
+  const includeImpact = impactText && !isRedundantSummary(leadText, impactText);
+  const impactSpan = includeImpact
+    ? ` <span class="summary-impact-inline">${escapeHtml(impactText)}</span>`
+    : "";
 
   const stepsHtml = rca.remediation_steps
     .map(
@@ -593,7 +592,7 @@ function renderRcaTab(inc) {
           <details class="drawer">
             <summary>
               <span>Reproduction commands &amp; prevention</span>
-              <span class="meta-muted">${escapeHtml(followupParts.join(" · "))}</span>
+              <span class="meta-muted tabular-nums">${escapeHtml(followupParts.join(" · "))}</span>
             </summary>
             <div class="drawer-body">
               ${reproHtml ? `<div><div class="b3-label">Reproduction commands</div>${reproHtml}</div>` : ""}
@@ -606,18 +605,7 @@ function renderRcaTab(inc) {
   pane.innerHTML = `${fallbackNotice}
     <div class="section-block">
       <h3>Summary</h3>
-      <p class="summary-lead">${escapeHtml(leadText)}</p>
-      ${extraSummaryHtml}
-      <div class="fact-grid">
-        <div class="fact-item">
-          <span class="b3-label">Customer impact</span>
-          <span class="fact-value">${escapeHtml(rca.impact)}</span>
-        </div>
-        <div class="fact-item">
-          <span class="b3-label">Synthesized</span>
-          <span class="fact-value">${escapeHtml(formatHumanUtc(rca.generated_at))}</span>
-        </div>
-      </div>
+      <p class="summary-lead">${escapeHtml(leadText)}${impactSpan}</p>
     </div>
 
     <div class="section-block">
@@ -633,15 +621,56 @@ function renderEvidenceTab(inc) {
   const pane = $("tab-evidence");
   const blocks = [];
 
+  const stages = buildProbeStages(inc);
+  const triageLabel =
+    inc.triage_state === "running"
+      ? "Triage running…"
+      : inc.triage_state === "completed"
+        ? "Completed"
+        : inc.triage_state === "failed"
+          ? "Failed"
+          : "Not run";
+  const triageTone =
+    inc.triage_state === "completed"
+      ? "success"
+      : inc.triage_state === "failed"
+        ? "error"
+        : inc.triage_state === "running"
+          ? "brand"
+          : "quiet";
+  const synthesizedNote = inc.rca?.generated_at
+    ? `<span class="meta-muted">Synthesized ${escapeHtml(formatHumanUtc(inc.rca.generated_at))}</span>`
+    : "";
+  const probesHtml = stages
+    .map(
+      (s) => `<div class="probe-tile" data-stage="${escapeHtml(s.stage)}" data-state="${escapeHtml(s.status)}">
+        <div class="probe-head">
+          <span class="probe-icon" data-stage-icon="${escapeHtml(s.stage)}">${stageIconFor(s.status)}</span>
+          <span>${escapeHtml(s.label)}</span>
+        </div>
+        <div class="probe-detail" data-stage-detail="${escapeHtml(s.stage)}" title="${escapeHtml(s.detail)}">${escapeHtml(s.detail)}</div>
+      </div>`,
+    )
+    .join("");
+
+  blocks.push(`<div class="section-block">
+    <div class="section-title-row">
+      <h3>Forensic probe telemetry</h3>
+      <span id="evidence-pipeline-state" class="b3-pill" data-tone="${triageTone}">${escapeHtml(triageLabel)}</span>
+    </div>
+    <div class="probe-grid">${probesHtml}</div>
+    ${synthesizedNote}
+  </div>`);
+
   if (inc.screenshot) {
     const s = inc.screenshot;
     if (s.artifact_url) {
       blocks.push(`<div class="section-block">
         <h3>Screenshot capture</h3>
-        <div class="screenshot-frame">
+        <div class="b3-media-frame screenshot-frame">
           <img src="${escapeHtml(s.artifact_url)}" alt="Captured outage screenshot for ${escapeHtml(inc.url)}" data-zoom-screenshot="1">
           <div class="screenshot-bar">
-            <span class="meta-muted">${s.width || 1280}×${s.height || 800} ${escapeHtml((s.format || "png").toUpperCase())} · ${Math.round(s.timing_ms || 0)} ms</span>
+            <span class="meta-muted tabular-nums">${s.width || 1280}×${s.height || 800} ${escapeHtml((s.format || "png").toUpperCase())} · ${Math.round(s.timing_ms || 0)} ms</span>
             <button type="button" class="b3-btn b3-btn-raised" data-size="xs" data-zoom-screenshot="1">Inspect full size</button>
           </div>
         </div>
@@ -813,27 +842,35 @@ function renderActiveWarRoom() {
   sev.dataset.tone = severityTone(inc.severity);
 
   const st = incidentStatusMeta(inc.status);
-  const statusPill = $("inc-status");
-  statusPill.className = "b3-pill";
-  statusPill.dataset.tone = st.tone;
-  statusPill.innerHTML = `${st.icon}<span>${escapeHtml(st.label)}</span>`;
+  const statusEl = $("inc-status-text");
+  if (inc.triage_state === "running") {
+    statusEl.textContent = "Triaging…";
+    statusEl.dataset.tone = "brand";
+  } else {
+    statusEl.textContent = st.label;
+    statusEl.dataset.tone = st.tone;
+  }
 
   const occ = $("inc-occ");
   occ.hidden = inc.occurrence_count <= 1;
-  occ.textContent = `×${inc.occurrence_count} occurrences`;
+  occ.textContent = `×${inc.occurrence_count}`;
+  occ.title = `${inc.occurrence_count} occurrences`;
 
   $("inc-title").textContent = inc.title;
   const urlEl = $("inc-url");
   urlEl.href = inc.url;
-  urlEl.textContent = inc.url;
-  $("inc-timestamps").textContent = `First seen ${formatRelTime(inc.first_seen_at)} · Last seen ${formatRelTime(inc.last_seen_at)}`;
+  urlEl.textContent = extractHost(inc.url);
+  urlEl.title = inc.url;
+
+  const relEl = $("inc-rel-time");
+  relEl.textContent = formatRelTime(inc.last_seen_at);
+  relEl.title = `First seen ${formatRelTime(inc.first_seen_at)} · Last seen ${formatRelTime(inc.last_seen_at)}`;
 
   $("btn-ack").disabled = inc.status !== "open";
   $("btn-resolve-label").textContent = inc.status === "resolved" ? "Reopen" : "Resolve";
   $("btn-export-md").href = `./api/incidents/${encodeURIComponent(inc.id)}/postmortem.md`;
   $("sev-select").value = inc.severity;
 
-  syncPipelineFromIncident(inc);
   renderRcaTab(inc);
   renderEvidenceTab(inc);
   renderTimelineTab(inc);
@@ -894,7 +931,8 @@ function connectIncidentStream(incidentId) {
       if (payload.stage !== "complete" && payload.stage !== "alert") {
         updateStageNode(payload.stage, payload.status, payload.detail || payload.title);
       }
-      $("pipeline-state").textContent = payload.title;
+      const evidenceState = $("evidence-pipeline-state");
+      if (evidenceState) evidenceState.textContent = payload.title;
     } catch {
       // Ignore malformed SSE payload
     }
@@ -1064,8 +1102,41 @@ function openTriageDialog(prefillUrl = "") {
   $("triage-dialog").showModal();
 }
 
+function openMonitorTarget(monitorId) {
+  const mon = state.monitors.find((m) => m.id === monitorId);
+  if (!mon) return;
+  const host = extractHost(mon.url);
+  const matching =
+    state.incidents.find(
+      (inc) => inc.status !== "resolved" && (inc.monitor_id === mon.id || extractHost(inc.url) === host),
+    ) ||
+    state.incidents.find((inc) => inc.monitor_id === mon.id || extractHost(inc.url) === host);
+  if (matching) {
+    void selectIncident(matching.id);
+  } else {
+    openTriageDialog(mon.url);
+  }
+}
+
+function wireTablistKeyboard(container) {
+  container.addEventListener("keydown", (e) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+    const tabs = [...container.querySelectorAll('[role="tab"]')];
+    const idx = tabs.indexOf(document.activeElement);
+    if (idx < 0 || !tabs.length) return;
+    e.preventDefault();
+    const nextIdx =
+      e.key === "Home"
+        ? 0
+        : e.key === "End"
+          ? tabs.length - 1
+          : (idx + (e.key === "ArrowLeft" ? -1 : 1) + tabs.length) % tabs.length;
+    tabs[nextIdx].focus();
+    tabs[nextIdx].click();
+  });
+}
+
 function wireEvents() {
-  $("refresh-btn").addEventListener("click", () => refreshDashboard());
   $("open-monitor-btn").addEventListener("click", () => $("add-monitor-dialog").showModal());
   $("empty-monitor-btn").addEventListener("click", () => $("add-monitor-dialog").showModal());
   $("open-triage-btn").addEventListener("click", () => openTriageDialog());
@@ -1077,37 +1148,16 @@ function wireEvents() {
     }
   });
 
-  // Global menu toggle & dismiss
+  // Dismiss open native <details class="b3-menu"> dropdowns on outside click
   document.addEventListener("click", (e) => {
-    const toggle = e.target.closest("[data-menu-toggle]");
-    if (toggle) {
-      e.stopPropagation();
-      const targetMenu = $(toggle.dataset.menuToggle);
-      const willOpen = targetMenu && targetMenu.hidden;
-      closeAllMenus();
-      if (targetMenu && willOpen) {
-        targetMenu.hidden = false;
-        toggle.setAttribute("aria-expanded", "true");
-      }
-      return;
-    }
-
-    if (e.target.closest("#export-menu-btn")) {
-      e.stopPropagation();
-      const menu = $("export-menu");
-      const willOpen = menu.hidden;
-      closeAllMenus();
-      if (willOpen) {
-        menu.hidden = false;
-        $("export-menu-btn").setAttribute("aria-expanded", "true");
-      }
-      return;
-    }
-
-    if (!e.target.closest(".dropdown-menu")) {
-      closeAllMenus();
+    if (!e.target.closest("details.b3-menu")) {
+      closeAllMenus(false);
     }
   });
+
+  for (const tablist of document.querySelectorAll('[role="tablist"]')) {
+    wireTablistKeyboard(tablist);
+  }
 
   $("triage-quick-targets").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-fill-url]");
@@ -1154,42 +1204,27 @@ function wireEvents() {
 
   $("monitors-list").addEventListener("click", async (e) => {
     const btn = e.target.closest("[data-action]");
-    if (!btn) return;
-    closeAllMenus();
-    const id = btn.dataset.id;
-    const action = btn.dataset.action;
-    const mon = state.monitors.find((m) => m.id === id);
-    if (!mon) return;
+    if (btn) {
+      e.stopPropagation();
+      const id = btn.dataset.id;
+      if (btn.dataset.action === "check") {
+        await checkMonitorById(id);
+      }
+      return;
+    }
+    const row = e.target.closest("[data-monitor-id]");
+    if (row) {
+      openMonitorTarget(row.dataset.monitorId);
+    }
+  });
 
-    if (action === "check") {
-      await checkMonitorById(id);
-    } else if (action === "triage") {
-      await launchTriage({
-        url: mon.url,
-        title: `${mon.name} automated triage`,
-        symptom: `Manual war-room triage triggered for ${mon.name}`,
-        monitor_id: mon.id,
-      });
-    } else if (action === "routine") {
-      try {
-        const res = await apiJson(`./api/monitors/${encodeURIComponent(id)}/routine`, {
-          method: "POST",
-        });
-        showToast(`Dispatched probe routine for ${mon.name}`, "ok");
-      } catch (err) {
-        showToast(err.message, "error");
-      }
-    } else if (action === "delete") {
-      if (!window.confirm(`Delete monitor "${mon.name}"? This cannot be undone.`)) {
-        return;
-      }
-      try {
-        await apiJson(`./api/monitors/${encodeURIComponent(id)}`, { method: "DELETE" });
-        showToast(`Removed monitor "${mon.name}"`, "ok");
-        await refreshDashboard();
-      } catch (err) {
-        showToast(err.message, "error");
-      }
+  $("monitors-list").addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    if (e.target.closest("button")) return;
+    const row = e.target.closest("[data-monitor-id]");
+    if (row) {
+      e.preventDefault();
+      openMonitorTarget(row.dataset.monitorId);
     }
   });
 
@@ -1224,6 +1259,7 @@ function wireEvents() {
   }
 
   $("btn-ack").addEventListener("click", async () => {
+    closeAllMenus();
     if (!state.activeIncident) return;
     try {
       const res = await apiJson(`./api/incidents/${encodeURIComponent(state.activeIncident.id)}`, {
@@ -1270,6 +1306,7 @@ function wireEvents() {
   });
 
   $("btn-retriage").addEventListener("click", async () => {
+    closeAllMenus();
     if (!state.activeIncident) return;
     await launchTriage({
       url: state.activeIncident.url,
@@ -1324,7 +1361,9 @@ function wireEvents() {
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      closeAllMenus();
+      if (document.querySelector("details.b3-menu[open]")) {
+        closeAllMenus(true);
+      }
       return;
     }
     const tag = document.activeElement?.tagName;

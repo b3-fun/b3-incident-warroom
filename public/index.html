@@ -23,8 +23,8 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="topbar-inner">
-      <div class="topbar-brand">
+    <div class="b3-topbar topbar-inner">
+      <div class="b3-topbar-left topbar-brand">
         <div class="b3-brand-mark brand-mark" aria-hidden="true">
           <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
             <rect width="28" height="28" rx="7" fill="#0c3eff"/>
@@ -35,31 +35,25 @@
           </svg>
         </div>
         <h1 class="brand-heading">Incident War Room</h1>
-        <span id="mode-pill" class="b3-pill" data-tone="success">
-          <span class="b3-live-dot" id="mode-dot" aria-hidden="true"></span>
-          <span id="mode-pill-text">Live</span>
-        </span>
       </div>
 
-      <div class="topbar-actions">
-        <button type="button" id="refresh-btn" class="b3-btn b3-btn-raised" data-size="sm" title="Refresh (r)">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.6"/>
-            <path d="M13.5 2.5v2.6h-2.6"/>
-          </svg>
-          <span>Refresh</span>
-        </button>
+      <div class="b3-topbar-right topbar-actions">
+        <span id="mode-status" class="b3-status-inline" data-tone="live" role="status">
+          <span class="b3-live-dot" id="mode-dot" aria-hidden="true"></span>
+          <span id="mode-status-text">Live</span>
+        </span>
+        <span class="b3-vdiv" aria-hidden="true"></span>
         <button type="button" id="open-monitor-btn" class="b3-btn b3-btn-raised" data-size="sm" title="Add monitor (n)">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
             <path d="M8 3.25v9.5M3.25 8h9.5"/>
           </svg>
-          <span>Add monitor</span>
+          <span>Monitor</span>
         </button>
         <button type="button" id="open-triage-btn" class="b3-btn b3-btn-brand" data-size="sm" title="Run automated triage (t)">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M9 1.75 3.25 9H8l-1 5.25L12.75 7H8l1-5.25Z"/>
           </svg>
-          <span>Run triage</span>
+          <span>Triage</span>
         </button>
         <button type="button" id="theme-toggle" class="b3-btn b3-btn-raised" data-size="sm" data-icon aria-label="Toggle color theme" title="Toggle theme">
           <svg class="icon-moon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -80,22 +74,22 @@
       <div class="kpi-cell">
         <div class="b3-label">Active incidents</div>
         <div class="b3-kpi" id="kpi-incidents">—</div>
-        <div class="kpi-sub" id="kpi-incidents-sub">0 open · 0 acknowledged</div>
+        <div class="kpi-sub tabular-nums" id="kpi-incidents-sub">0 open · 0 acknowledged</div>
       </div>
       <div class="kpi-cell">
         <div class="b3-label">Monitors healthy</div>
         <div class="b3-kpi" id="kpi-monitors">—</div>
-        <div class="kpi-sub" id="kpi-monitors-sub">Loading targets…</div>
+        <div class="kpi-sub tabular-nums" id="kpi-monitors-sub">Loading targets…</div>
       </div>
       <div class="kpi-cell">
         <div class="b3-label">24h SLO uptime</div>
         <div class="b3-kpi" id="kpi-uptime">—</div>
-        <div class="kpi-sub" id="kpi-uptime-sub">0 probes in last 24h</div>
+        <div class="kpi-sub tabular-nums" id="kpi-uptime-sub">0 probes in last 24h</div>
       </div>
       <div class="kpi-cell">
         <div class="b3-label">Mean time to resolve</div>
         <div class="b3-kpi" id="kpi-mttr">—</div>
-        <div class="kpi-sub" id="kpi-mttr-sub">No resolved incidents yet</div>
+        <div class="kpi-sub tabular-nums" id="kpi-mttr-sub">No resolved incidents yet</div>
       </div>
     </section>
 
@@ -105,7 +99,7 @@
         <section class="b3-card" data-kind="box">
           <div class="b3-panel-head">
             <h2 class="panel-heading">Monitored targets</h2>
-            <button type="button" id="check-all-btn" class="b3-btn b3-btn-raised" data-size="xs">
+            <button type="button" id="check-all-btn" class="b3-btn b3-btn-raised" data-size="sm">
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.6"/>
                 <path d="M13.5 2.5v2.6h-2.6"/>
@@ -129,7 +123,7 @@
             </div>
           </div>
           <div class="search-row">
-            <input type="search" id="incident-search" class="b3-sunken input-compact" placeholder="Filter incidents…" aria-label="Filter incidents">
+            <input type="search" id="incident-search" class="b3-input b3-sunken input-compact" data-size="sm" placeholder="Filter incidents…" aria-label="Filter incidents">
           </div>
           <ul id="incidents-list" class="b3-rows incidents-list">
             <li class="empty-state">No incidents recorded yet.</li>
@@ -153,28 +147,24 @@
         </div>
 
         <div id="warroom-active" class="warroom-active" hidden>
-          <!-- Recessed Panel Head -->
+          <!-- Row 1: Recessed Panel Head (Inline Severity + Title + Clean Subtitle | Resolve + Actions Menu) -->
           <div class="b3-panel-head inc-panel-head">
             <div class="inc-title-block">
-              <div class="inc-badges">
+              <div class="inc-title-row">
                 <span id="inc-sev" class="b3-pill" data-tone="warning">SEV2</span>
-                <span id="inc-status" class="b3-pill" data-tone="error">Open</span>
-                <span id="inc-occ" class="b3-pill" data-tone="quiet" hidden>×1</span>
+                <h2 id="inc-title" class="inc-title">Incident title</h2>
+                <span id="inc-occ" class="b3-count" hidden>×1</span>
               </div>
-              <h2 id="inc-title" class="inc-title">Incident title</h2>
-              <div class="inc-meta">
-                <a id="inc-url" href="#" target="_blank" rel="noopener noreferrer" class="inc-url">https://…</a>
-                <span id="inc-timestamps" class="inc-timestamps">First seen —</span>
+              <div class="inc-subtitle">
+                <a id="inc-url" href="#" target="_blank" rel="noopener noreferrer" class="inc-url">docs.b3iq.org</a>
+                <span class="inc-sep" aria-hidden="true">·</span>
+                <span id="inc-status-text" class="inc-status-text">Open</span>
+                <span class="inc-sep" aria-hidden="true">·</span>
+                <span id="inc-rel-time" class="inc-timestamps tabular-nums">—</span>
               </div>
             </div>
 
             <div class="inc-actions">
-              <button type="button" id="btn-ack" class="b3-btn b3-btn-raised" data-size="sm">
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M3.25 8.5 6.5 11.75 13 4.75"/>
-                </svg>
-                <span>Acknowledge</span>
-              </button>
               <button type="button" id="btn-resolve" class="b3-btn b3-btn-raised" data-size="sm">
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <circle cx="8" cy="8" r="6"/>
@@ -182,82 +172,64 @@
                 </svg>
                 <span id="btn-resolve-label">Resolve</span>
               </button>
-              <button type="button" id="btn-retriage" class="b3-btn b3-btn-raised" data-size="sm" title="Re-run triage">
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.6"/>
-                  <path d="M13.5 2.5v2.6h-2.6"/>
-                </svg>
-                <span>Re-run</span>
-              </button>
-              <div class="menu-wrap" id="export-menu-wrap">
-                <button type="button" id="export-menu-btn" class="b3-btn b3-btn-raised" data-size="sm" aria-haspopup="menu" aria-expanded="false">
-                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M8 2.5v7.25M5.25 7.25 8 10l2.75-2.75M2.75 11.75v1.5h10.5v-1.5"/>
+              <details id="inc-actions-menu" class="b3-menu">
+                <summary class="b3-btn b3-btn-raised" data-size="sm" aria-haspopup="menu">
+                  <span>Actions</span>
+                  <svg class="menu-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m4.5 6.5 3.5 3.5 3.5-3.5"/>
                   </svg>
-                  <span>Export</span>
-                </button>
-                <div class="dropdown-menu" id="export-menu" role="menu" hidden>
-                  <a id="btn-export-md" href="#" class="dropdown-item" role="menuitem" download>Postmortem (.md)</a>
-                  <button type="button" id="btn-export-json" class="dropdown-item" role="menuitem">Incident data (.json)</button>
+                </summary>
+                <div class="b3-menu-panel" role="menu" aria-label="Incident actions">
+                  <button type="button" id="btn-ack" class="b3-menu-item" role="menuitem">
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M3.25 8.5 6.5 11.75 13 4.75"/>
+                    </svg>
+                    <span>Acknowledge</span>
+                  </button>
+                  <button type="button" id="btn-retriage" class="b3-menu-item" role="menuitem">
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.6"/>
+                      <path d="M13.5 2.5v2.6h-2.6"/>
+                    </svg>
+                    <span>Re-run triage</span>
+                  </button>
+                  <hr class="menu-sep" aria-hidden="true">
+                  <a id="btn-export-md" href="#" class="b3-menu-item" role="menuitem" download>
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M8 2.5v7.25M5.25 7.25 8 10l2.75-2.75M2.75 11.75v1.5h10.5v-1.5"/>
+                    </svg>
+                    <span>Export postmortem</span>
+                  </a>
+                  <button type="button" id="btn-export-json" class="b3-menu-item" role="menuitem">
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M5.5 3.25H4.75a1.5 1.5 0 0 0-1.5 1.5v2a1.25 1.25 0 0 1-1.25 1.25 1.25 1.25 0 0 1 1.25 1.25v2a1.5 1.5 0 0 0 1.5 1.5h.75M10.5 3.25h.75a1.5 1.5 0 0 1 1.5 1.5v2A1.25 1.25 0 0 0 14 8a1.25 1.25 0 0 0-1.25 1.25v2a1.5 1.5 0 0 1-1.5 1.5h-.75"/>
+                    </svg>
+                    <span>Export JSON</span>
+                  </button>
                 </div>
-              </div>
+              </details>
             </div>
           </div>
 
           <div class="warroom-body">
-            <!-- Compact Single-Line Triage Stepper (--ov-inset) -->
-            <div class="pipeline-strip" id="pipeline-section" aria-live="polite">
-              <ol class="pipeline-rail" id="pipeline-rail">
-                <li class="stage-node" data-stage="vision">
-                  <span class="stage-icon" data-stage-icon="vision"></span>
-                  <span class="stage-name">Vision</span>
-                  <span class="stage-detail" data-stage-detail="vision">—</span>
-                </li>
-                <li class="stage-node" data-stage="render">
-                  <span class="stage-icon" data-stage-icon="render"></span>
-                  <span class="stage-name">Render</span>
-                  <span class="stage-detail" data-stage-detail="render">—</span>
-                </li>
-                <li class="stage-node" data-stage="sandbox">
-                  <span class="stage-icon" data-stage-icon="sandbox"></span>
-                  <span class="stage-name">Sandbox</span>
-                  <span class="stage-detail" data-stage-detail="sandbox">—</span>
-                </li>
-                <li class="stage-node" data-stage="hn">
-                  <span class="stage-icon" data-stage-icon="hn"></span>
-                  <span class="stage-name">HN</span>
-                  <span class="stage-detail" data-stage-detail="hn">—</span>
-                </li>
-                <li class="stage-node" data-stage="rca">
-                  <span class="stage-icon" data-stage-icon="rca"></span>
-                  <span class="stage-name">RCA</span>
-                  <span class="stage-detail" data-stage-detail="rca">—</span>
-                </li>
-              </ol>
-              <span id="pipeline-state" class="pipeline-status">Completed</span>
-            </div>
-
-            <!-- Tabs + Severity Bar -->
+            <!-- Row 2: Matched 32px Tabs + 32px Severity Select -->
             <div class="detail-tabs-bar">
               <div class="b3-tabs" role="tablist" aria-label="Incident views">
-                <button type="button" class="active" data-tab="rca" role="tab" aria-selected="true">RCA &amp; runbook</button>
-                <button type="button" data-tab="evidence" role="tab" aria-selected="false">Forensic evidence</button>
-                <button type="button" data-tab="timeline" role="tab" aria-selected="false">Timeline &amp; notes</button>
+                <button type="button" class="active" data-tab="rca" role="tab" aria-selected="true">Runbook</button>
+                <button type="button" data-tab="evidence" role="tab" aria-selected="false">Evidence</button>
+                <button type="button" data-tab="timeline" role="tab" aria-selected="false">Timeline</button>
               </div>
-              <div class="sev-control">
-                <label for="sev-select" class="b3-label">Severity</label>
-                <select id="sev-select" class="b3-sunken select-compact">
-                  <option value="SEV1">SEV1</option>
-                  <option value="SEV2">SEV2</option>
-                  <option value="SEV3">SEV3</option>
-                  <option value="SEV4">SEV4</option>
-                </select>
-              </div>
+              <select id="sev-select" class="b3-select b3-sunken select-compact" data-size="sm" aria-label="Incident severity">
+                <option value="SEV1">SEV1</option>
+                <option value="SEV2">SEV2</option>
+                <option value="SEV3">SEV3</option>
+                <option value="SEV4">SEV4</option>
+              </select>
             </div>
 
-            <div id="tab-rca" class="tab-pane"></div>
-            <div id="tab-evidence" class="tab-pane" hidden></div>
-            <div id="tab-timeline" class="tab-pane" hidden></div>
+            <div id="tab-rca" class="tab-pane" role="tabpanel"></div>
+            <div id="tab-evidence" class="tab-pane" role="tabpanel" hidden></div>
+            <div id="tab-timeline" class="tab-pane" role="tabpanel" hidden></div>
           </div>
         </div>
       </section>
@@ -276,25 +248,25 @@
     <form id="add-monitor-form" class="modal-form">
       <label class="field">
         <span>Target name</span>
-        <input type="text" name="name" class="b3-sunken" required autofocus placeholder="e.g. Payments API">
+        <input type="text" name="name" class="b3-input b3-sunken" required autofocus placeholder="e.g. Payments API">
       </label>
       <label class="field">
         <span>Endpoint URL</span>
-        <input type="url" name="url" class="b3-sunken" required placeholder="https://api.example.com/health">
+        <input type="url" name="url" class="b3-input b3-sunken" required placeholder="https://api.example.com/health">
       </label>
       <div class="field-row">
         <label class="field">
           <span>Expected HTTP status</span>
-          <input type="number" name="expected_status" class="b3-sunken" value="200" min="100" max="599">
+          <input type="number" name="expected_status" class="b3-input b3-sunken" value="200" min="100" max="599">
         </label>
         <label class="field">
           <span>SLA latency budget (ms)</span>
-          <input type="number" name="sla_ms" class="b3-sunken" value="2500" min="50" max="60000">
+          <input type="number" name="sla_ms" class="b3-input b3-sunken" value="2500" min="50" max="60000">
         </label>
       </div>
       <label class="field">
         <span>Expected body text (optional)</span>
-        <input type="text" name="expected_text" class="b3-sunken" placeholder='e.g. Operational or "status":"ok"'>
+        <input type="text" name="expected_text" class="b3-input b3-sunken" placeholder='e.g. Operational or "status":"ok"'>
       </label>
       <div class="modal-footer">
         <button type="button" class="b3-btn b3-btn-quiet dialog-close" data-size="sm" data-close-dialog="add-monitor-dialog">Cancel</button>
@@ -316,11 +288,11 @@
       <div id="triage-quick-targets" class="quick-chips"></div>
       <label class="field">
         <span>Target URL</span>
-        <input type="url" name="url" id="triage-url-input" class="b3-sunken" required autofocus placeholder="https://status.example.com/">
+        <input type="url" name="url" id="triage-url-input" class="b3-input b3-sunken" required autofocus placeholder="https://status.example.com/">
       </label>
       <label class="field">
         <span>Incident title (optional)</span>
-        <input type="text" name="title" class="b3-sunken" placeholder="e.g. Checkout returning 502 Bad Gateway">
+        <input type="text" name="title" class="b3-input b3-sunken" placeholder="e.g. Checkout returning 502 Bad Gateway">
       </label>
       <label class="field">
         <span>Observed symptom (optional)</span>
@@ -347,7 +319,9 @@
       <button type="button" class="b3-btn b3-btn-raised dialog-close" data-size="sm" data-icon data-close-dialog="screenshot-dialog" aria-label="Close dialog">✕</button>
     </div>
     <div class="lightbox-body">
-      <img id="lightbox-img" src="" alt="Full resolution forensic outage capture">
+      <div class="b3-media-frame">
+        <img id="lightbox-img" src="" alt="Full resolution forensic outage capture">
+      </div>
       <div class="lightbox-meta">
         <span id="lightbox-caption" class="meta-muted"></span>
         <a id="lightbox-link" href="#" target="_blank" rel="noopener noreferrer" class="b3-btn b3-btn-raised" data-size="xs">Open artifact</a>
