@@ -278,22 +278,11 @@ a {
   color: var(--app-ttext);
 }
 
-.select-compact {
-  appearance: none;
-  -webkit-appearance: none;
+.detail-tabs-bar .select-compact {
+  flex: none;
   width: auto;
-  height: var(--b3-ctrl-h-sm);
-  padding: 0 26px 0 10px;
-  font-size: 13px;
+  min-width: 84px;
   font-weight: 600;
-  cursor: pointer;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16' fill='none' stroke='%2371717a' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 6.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 8px center;
-}
-
-:root[data-theme="dark"] .select-compact {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16' fill='none' stroke='%23a2a6ae' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 6.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
 }
 
 .incidents-list {
@@ -833,7 +822,7 @@ details.drawer summary:focus-visible {
 }
 
 .note-form textarea,
-.modal-form input,
+.modal-form .field input,
 .modal-form textarea {
   width: 100%;
   padding: 8px 10px;
@@ -980,9 +969,9 @@ dialog.modal-dialog::backdrop {
   color: var(--app-ptext);
 }
 
-.checkbox-row input {
-  width: auto;
-}
+.checkbox-row { cursor: pointer; }
+.checkbox-row [role="checkbox"] { flex: none; }
+.checkbox-row:hover { color: var(--hp4-accent-text); }
 
 .quick-chips {
   display: flex;
@@ -1113,16 +1102,15 @@ dialog.modal-dialog::backdrop {
 #watch-panel .recovery-note { color: var(--ok-ink); margin: 10px 0 0; }
 .recovery-note svg { width: 16px; flex: none; }
 #watch-options { font-size: 13px; margin-top: 12px; }
-#watch-options summary, #watch-choice { cursor: pointer; }
+#watch-options summary { cursor: pointer; }
 #watch-options > * + * { margin-top: 12px; }
 #watch-choice { border-top: 1px solid var(--app-sborder); padding-top: 14px; }
-#watch-repeat { width: 16px; height: 16px; accent-color: var(--hp4-accent); }
 #try-recovery { margin-top: 6px; color: var(--hp4-accent); }
 #add-monitor-form .field-row { grid-template-columns: repeat(2,minmax(0,1fr)); }
 #add-monitor-form input { min-width: 0; }
 #watch-panel .check-error { margin-block: 8px 0; }
 @media (max-width: 560px) {
-  #add-monitor-form .b3-input { font-size: 16px; }
+  .modal-form .field :is(input, textarea), .note-form :is(input, textarea), #incident-search { font-size: 16px; }
   .monitor-host { padding-left: 95px; }
   #open-monitor-btn, #open-triage-btn { padding-inline: 8px; }
 }
@@ -1158,4 +1146,13 @@ dialog.modal-dialog::backdrop {
   .warroom-empty { padding:14px; }
   .probe-plot { height:110px; }
   .check-heading { margin-top:12px; }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .probe:hover span { opacity: 1; }
+  details.drawer summary:hover { background: var(--app-hover); }
+  #watch-options summary:hover, .check-list summary:hover { color: var(--hp4-accent-text); }
+}
+:is(.monitor-target, .incident-row, .probe):active:not(:disabled), details.drawer summary:active {
+  background-color: var(--app-nav-selected);
 }

@@ -603,6 +603,12 @@ export function createApp(engine: WarRoomEngine): Hono {
     return c.body(readStaticFile("b3iq-ui.css"));
   });
 
+  app.get("/b3iq-controls.css", (c) => {
+    c.header("Content-Type", "text/css; charset=utf-8");
+    c.header("Cache-Control", "private, no-cache");
+    return c.body(readStaticFile("b3iq-controls.css"));
+  });
+
   app.get("/manrope.woff2", (c) => {
     c.header("Content-Type", "font/woff2");
     c.header("Cache-Control", "private, no-cache");
@@ -625,6 +631,12 @@ export function createApp(engine: WarRoomEngine): Hono {
     c.header("Content-Type", "application/javascript; charset=utf-8");
     c.header("Cache-Control", "private, no-cache");
     return c.body(readStaticFile("b3iq-activity.js"));
+  });
+
+  app.get("/b3iq-controls.js", (c) => {
+    c.header("Content-Type", "application/javascript; charset=utf-8");
+    c.header("Cache-Control", "private, no-cache");
+    return c.body(readStaticFile("b3iq-controls.js"));
   });
 
   app.get("/app.js", (c) => {

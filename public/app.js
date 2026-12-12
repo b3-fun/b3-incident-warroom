@@ -1,3 +1,5 @@
+B3UI.mount();
+
 const ICONS = {
   circleCheck:
     '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="m5.6 8.1 1.6 1.6 3.3-3.4"/></svg>',
@@ -154,7 +156,7 @@ function isRedundantSummary(rootCause, summary) {
 function showToast(message, tone = "info") {
   const region = $("toast-region");
   const el = document.createElement("div");
-  el.className = `toast ${tone === "error" ? "toast-error" : tone === "ok" ? "toast-ok" : ""}`;
+  el.className = B3UI.cn("toast", tone === "error" && "toast-error", tone === "ok" && "toast-ok");
   el.textContent = message;
   region.appendChild(el);
   setTimeout(() => el.remove(), 4200);
@@ -868,7 +870,7 @@ function renderTimelineTab(inc) {
   const events = inc.events || [];
   const itemsHtml = events
     .map(
-      (ev) => `<li class="timeline-entry ${ev.kind === "note" ? "is-note" : ""}">
+      (ev) => `<li class="${B3UI.cn("timeline-entry", ev.kind === "note" && "is-note")}">
         <span class="timeline-stage">${escapeHtml(capitalize(ev.stage))}</span>
         <div>
           <div class="timeline-head">
@@ -888,18 +890,20 @@ function renderTimelineTab(inc) {
     return;
   }
 
+  B3UI.unmount(pane);
   pane.dataset.incidentId = inc.id;
   pane.innerHTML = `
     <form id="operator-note-form" class="note-form">
       <div class="note-form-row">
-        <input type="text" id="note-author" class="b3-sunken input-compact" placeholder="Operator (e.g. on-call)" value="on-call" style="max-width:180px">
+        <b3-input type="text" id="note-author" aria-label="Operator" class="input-compact" data-size="sm" placeholder="Operator (e.g. on-call)" value="on-call" style="max-width:180px"></b3-input>
         <button type="submit" class="b3-btn b3-btn-raised" data-size="xs">Add note</button>
       </div>
-      <textarea id="note-text" class="b3-sunken" rows="2" required placeholder="Log mitigation actions, rollback IDs, or handoff notes…"></textarea>
+      <b3-textarea id="note-text" aria-label="Operator note" rows="2" required placeholder="Log mitigation actions, rollback IDs, or handoff notes…"></b3-textarea>
     </form>
     <ol class="timeline-list">${itemsHtml || `<li class="empty-state">No timeline entries yet.</li>`}</ol>
   `;
 
+  B3UI.mount(pane);
   $("operator-note-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const noteEl = $("note-text");
@@ -1395,6 +1399,7 @@ function syncWatchDialog() {
 function openWatchDialog(m = null) {
   const form = $("add-monitor-form");
   form.reset();
+  $("watch-repeat").checked = false;
   form.dataset.id = m?.id || "";
   form.dataset.action = m?.schedule ? "stop" : "start";
   $("watch-create").hidden = Boolean(m);
@@ -1545,9 +1550,10 @@ function wireEvents() {
       url: String(fd.get("url") || ""),
       title: String(fd.get("title") || "") || undefined,
       symptom: String(fd.get("symptom") || "") || undefined,
-      force_new: fd.get("force_new") === "on",
+      force_new: $("force-new").checked,
     };
     form.reset();
+    $("force-new").checked = false;
     $("triage-dialog").close();
     await launchTriage(payload);
   });
@@ -1734,8 +1740,7 @@ function wireEvents() {
       }
       return;
     }
-    const tag = document.activeElement?.tagName;
-    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    if (e.defaultPrevented || document.activeElement?.matches('input, textarea, [role="combobox"], [role="option"]')) return;
     if (document.querySelector("dialog[open]")) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
 
@@ -1765,7 +1770,7 @@ let refreshingSchedule = false;
 setInterval(async () => {
   if (document.hidden || refreshingSchedule || state.triageStreams.has(state.selectedIncidentId) || state.busyMonitorIds.size) return;
   if (!state.monitors.some(m => m.schedule?.active || m.checking)) return;
-  if (document.querySelector("dialog[open], details.b3-menu[open], input:focus, textarea:focus")) return;
+  if (document.querySelector('dialog[open], details.b3-menu[open], input:focus, textarea:focus, #sev-select[aria-expanded="true"]')) return;
   refreshingSchedule = true;
   try {
     const current = state.monitors;

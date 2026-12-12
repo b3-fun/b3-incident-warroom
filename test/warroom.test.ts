@@ -376,6 +376,15 @@ describe("b3-incident-warroom integration & unit tests", () => {
     assert.match(html, /src="\.\/app\.js"/);
     assert.doesNotMatch(html, /https?:\/\/.*(?:cdn|googleapis|unpkg|jsdelivr)/i);
 
+    assert.match(html, /href="\/b3iq-controls\.css"/);
+    assert.match(html, /src="\/b3iq-controls\.js"[\s\S]*src="\/b3iq-activity\.js"[\s\S]*src="\.\/app\.js"/);
+    for (const asset of ["/b3iq-controls.css", "/b3iq-controls.js"]) {
+      const response = await fetch(`${appUrl}${asset}`);
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get("content-type") ?? "", asset.endsWith(".js") ? /javascript/ : /text\/css/);
+      await response.arrayBuffer();
+    }
+
     const cssRes = await fetch(`${appUrl}/styles.css`);
     assert.equal(cssRes.status, 200);
     assert.equal(cssRes.headers.get("cache-control"), "private, no-cache");

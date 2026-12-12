@@ -21,6 +21,7 @@
   </script>
   <link rel="stylesheet" href="./b3iq-ui.css">
   <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="/b3iq-controls.css">
 </head>
 <body>
   <header class="topbar">
@@ -128,7 +129,7 @@
             </div>
           </div>
           <div class="search-row">
-            <input type="search" id="incident-search" class="b3-input b3-sunken input-compact" data-size="sm" placeholder="Filter incidents…" aria-label="Filter incidents">
+            <b3-input type="search" id="incident-search" class="input-compact" data-size="sm" placeholder="Filter incidents…" aria-label="Filter incidents"></b3-input>
           </div>
           <ul id="incidents-list" class="b3-rows incidents-list">
             <li class="empty-state">No incidents recorded yet.</li>
@@ -221,12 +222,12 @@
                 <button type="button" data-tab="evidence" role="tab" aria-selected="false">Evidence</button>
                 <button type="button" data-tab="timeline" role="tab" aria-selected="false">Timeline</button>
               </div>
-              <select id="sev-select" class="b3-select b3-sunken select-compact" data-size="sm" aria-label="Incident severity">
+              <b3-select id="sev-select" class="select-compact" data-size="sm" aria-label="Incident severity">
                 <option value="SEV1">SEV1</option>
                 <option value="SEV2">SEV2</option>
                 <option value="SEV3">SEV3</option>
                 <option value="SEV4">SEV4</option>
-              </select>
+              </b3-select>
             </div>
 
             <div id="tab-rca" class="tab-pane" role="tabpanel"></div>
@@ -251,40 +252,40 @@
       <div id="watch-create">
         <label class="field">
           <span>Service URL</span>
-          <input type="url" name="url" class="b3-input b3-sunken" required autofocus placeholder="https://api.example.com/health">
+          <b3-input type="url" name="url" required autofocus placeholder="https://api.example.com/health"></b3-input>
         </label>
         <button type="button" id="try-recovery" class="b3-btn b3-btn-quiet" data-size="sm" hidden>Try an outage and recovery</button>
         <details id="watch-options">
           <summary>Name and expected response</summary>
           <label class="field">
             <span>Service name</span>
-            <input type="text" name="name" class="b3-input b3-sunken" placeholder="Use hostname">
+            <b3-input type="text" name="name" placeholder="Use hostname"></b3-input>
           </label>
           <div class="field-row">
             <label class="field">
               <span>HTTP status</span>
-              <input type="number" name="expected_status" class="b3-input b3-sunken" value="200" min="100" max="599">
+              <b3-input type="number" name="expected_status" value="200" min="100" max="599"></b3-input>
             </label>
             <label class="field">
               <span>Latency limit (ms)</span>
-              <input type="number" name="sla_ms" class="b3-input b3-sunken" value="2500" min="50" max="60000">
+              <b3-input type="number" name="sla_ms" value="2500" min="50" max="60000"></b3-input>
             </label>
           </div>
           <label class="field">
             <span>Required text (optional)</span>
-            <input type="text" name="expected_text" class="b3-input b3-sunken" placeholder="Operational">
+            <b3-input type="text" name="expected_text" placeholder="Operational"></b3-input>
           </label>
         </details>
       </div>
       <p id="watch-target" hidden></p>
-      <label id="watch-choice" class="checkbox-row">
-        <input type="checkbox" id="watch-repeat">
+      <label id="watch-choice" class="checkbox-row" for="watch-repeat">
+        <b3-checkbox id="watch-repeat"></b3-checkbox>
         <span id="watch-frequency"></span>
       </label>
       <p id="watch-note"></p>
       <label id="watch-auth" class="field" hidden>
         <span>Operator token</span>
-        <input type="password" autocomplete="off" id="watch-token" class="b3-input b3-sunken">
+        <b3-input type="password" autocomplete="off" id="watch-token"></b3-input>
       </label>
       <p id="watch-error" class="check-error" role="alert" hidden></p>
       <div class="modal-footer">
@@ -307,19 +308,19 @@
       <div id="triage-quick-targets" class="quick-chips"></div>
       <label class="field">
         <span>Target URL</span>
-        <input type="url" name="url" id="triage-url-input" class="b3-input b3-sunken" required autofocus placeholder="https://status.example.com/">
+        <b3-input type="url" name="url" id="triage-url-input" required autofocus placeholder="https://status.example.com/"></b3-input>
       </label>
       <label class="field">
         <span>Incident title (optional)</span>
-        <input type="text" name="title" class="b3-input b3-sunken" placeholder="e.g. Checkout returning 502 Bad Gateway">
+        <b3-input type="text" name="title" placeholder="e.g. Checkout returning 502 Bad Gateway"></b3-input>
       </label>
       <label class="field">
         <span>Observed symptom (optional)</span>
-        <textarea name="symptom" class="b3-sunken" rows="3" placeholder="Describe elevated latency, 5xx spikes, or broken page rendering"></textarea>
+        <b3-textarea name="symptom" rows="3" placeholder="Describe elevated latency, 5xx spikes, or broken page rendering"></b3-textarea>
       </label>
-      <label class="checkbox-row">
-        <input type="checkbox" name="force_new">
-        <span>Force new incident (bypass active fingerprint deduplication)</span>
+      <label class="checkbox-row" for="force-new">
+        <b3-checkbox id="force-new" name="force_new"></b3-checkbox>
+        <span>Create a separate incident even if one is open</span>
       </label>
       <div class="modal-footer">
         <button type="button" class="b3-btn b3-btn-quiet dialog-close" data-size="sm" data-close-dialog="triage-dialog">Cancel</button>
@@ -350,6 +351,7 @@
 
   <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
 
+  <script src="/b3iq-controls.js"></script>
   <script src="/b3iq-activity.js"></script>
   <script type="module" src="./app.js"></script>
 </body>
