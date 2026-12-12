@@ -24,11 +24,7 @@ const state = {
   selectedMonitorId: null,
   activeIncident: null,
   activeTab: "rca",
-  sse: null,
-  sseConnected: false,
-  lastSseAt: 0,
-  sseIncidentId: null,
-  pollTimer: null,
+  triageStreams: new Set(),
   busyMonitorIds: new Set(),
 };
 
@@ -185,7 +181,7 @@ async function apiJson(path, options = {}) {
   }
   if (!res.ok) {
     const msg = data?.error?.message || `Request failed (${res.status})`;
-    throw new Error(msg);
+    throw Object.assign(new Error(msg), { status: res.status });
   }
   return data;
 }
@@ -995,138 +991,144 @@ function applyActiveTab() {
   $("tab-timeline").hidden = state.activeTab !== "timeline";
 }
 
-function disconnectSse() {
-  if (state.sse) {
-    state.sse.close();
-    state.sse = null;
-  }
-  state.sseConnected = false;
-  state.lastSseAt = 0;
-  state.sseIncidentId = null;
-  if (state.pollTimer) {
-    clearInterval(state.pollTimer);
-    state.pollTimer = null;
-  }
+function startActivity(title) {
+  return window.B3Activity?.start({ title, mode: state.overview?.mode === "demo" ? "demo" : "live" });
 }
 
-function connectIncidentStream(incidentId) {
-  if (state.sse && state.sseIncidentId === incidentId) {
+function checkSummary(code, ms) {
+  const status = Number.isInteger(code) && code >= 100 && code < 600 ? `HTTP ${code}` : "No HTTP status";
+  return Number.isFinite(ms) ? `${status} · ${formatLatency(ms)}` : status;
+}
+
+// Stream stages contain free-form titles, URLs and probe data. Only show known
+// transitions and explicitly selected numeric evidence in the activity panel.
+const triageSteps = {
+  vision: ["Vision", "Reading endpoint", "Response received"],
+  render: ["Render", "Capturing page", "Screenshot saved"],
+  sandbox: ["Sandbox", "Running diagnostic probe", "Probe complete"],
+  hn: ["Hacker News", "Checking outage reports", "Correlation complete"],
+  rca: ["Analysis", "Reviewing evidence", "Analysis saved"],
+  alert: ["Alert", "", "Notification delivered"],
+};
+
+function connectIncidentStream(incidentId, activity) {
+  if (state.triageStreams.has(incidentId)) {
+    activity?.end("Already following this triage", { tone: "warning" });
     return;
   }
-  disconnectSse();
-  const es = new EventSource(`./api/incidents/${encodeURIComponent(incidentId)}/stream`);
-  state.sse = es;
-  state.sseIncidentId = incidentId;
+  const run = activity || startActivity("Follow triage");
+  const seen = new Set();
+  let incomplete = false;
+  let lastSseAt = Date.now();
+  let polling = false;
+  let misses = 0;
   let settled = false;
+  const path = `./api/incidents/${encodeURIComponent(incidentId)}`;
+  const es = new EventSource(`${path}/stream`);
+  const selected = () => state.selectedIncidentId === incidentId;
 
-  const markSseAlive = () => {
-    if (state.sse === es) {
-      state.sseConnected = true;
-      state.lastSseAt = Date.now();
+  function record(stage, status, data) {
+    const key = stage + ":" + status;
+    if (settled || seen.has(key) || !Object.hasOwn(triageSteps, stage)) return;
+    const [tool, action, result] = triageSteps[stage];
+    seen.add(key);
+    if (status === "running") return run?.log(tool, action);
+    if (status === "warn" || status === "error") {
+      incomplete = true;
+      const message = stage === "rca" && status === "warn" ? "Saved fallback summary" : "Step unsuccessful";
+      run?.log(tool, message, { tone: status === "error" ? "error" : "warning" });
+    } else if (status === "ok") {
+      const message = stage === "vision" ? checkSummary(data?.status_code, data?.latency_ms)
+        : stage === "hn" && Number.isInteger(data?.matched_count) ? `${data.matched_count} matching reports` : result;
+      const issue = stage === "vision" && (!data?.status_code || data.status_code >= 400);
+      run?.log(tool, message, { tone: issue ? "warning" : "success" });
     }
-  };
+  }
 
-  es.onopen = markSseAlive;
-  es.addEventListener("ping", markSseAlive);
+  function timeline(event) {
+    const status = { step: "running", warning: "warn", evidence: "ok", error: "error", info: "ok" }[event.kind];
+    if (status) record(event.stage, status, event.data);
+  }
 
-  const finishStream = async () => {
+  function finish(status) {
     if (settled) return;
     settled = true;
-    disconnectSse();
-    await refreshDashboard(incidentId);
-  };
+    es.close();
+    clearInterval(timer);
+    state.triageStreams.delete(incidentId);
+    if (status === "completed") {
+      run?.end(incomplete ? "Triage finished with warnings" : "Triage complete", { tone: incomplete ? "warning" : "success" });
+    } else {
+      run?.end(status === "failed" ? "Triage failed" : "Triage unavailable", { tone: "error" });
+    }
+    if (selected() && status !== "unavailable") void refreshDashboard();
+  }
 
-  es.addEventListener("snapshot", (ev) => {
-    markSseAlive();
-    try {
-      const detail = JSON.parse(ev.data);
-      if (detail.id === state.selectedIncidentId) {
-        state.activeIncident = detail;
-        renderActiveWarRoom();
-      }
-    } catch {
-      // Ignore malformed SSE payload
+  function snapshot(detail) {
+    if (settled || detail?.id !== incidentId) return;
+    // A retriage appends to the previous incident's log.
+    const events = detail.events || [];
+    const start = events.findLastIndex(e => e.stage === "vision" && e.kind === "step");
+    if (start >= 0) events.slice(start).forEach(timeline);
+    if (selected()) {
+      state.activeIncident = detail;
+      if (["note-text", "note-author"].includes(document.activeElement?.id)) renderTimelineTab(detail);
+      else renderActiveWarRoom();
+    }
+  }
+  state.triageStreams.add(incidentId);
+  function listen(name, handler) {
+    es.addEventListener(name, ev => {
+      if (settled) return;
+      lastSseAt = Date.now();
+      let data;
+      try { data = JSON.parse(ev.data); } catch { return; }
+      handler(data);
+    });
+  }
+  listen("snapshot", snapshot);
+  listen("ping", () => {});
+  listen("stage", payload => {
+    if (payload.incident_id !== incidentId) return;
+    record(payload.stage, payload.status, payload);
+    if (!selected() || state.activeIncident?.id !== incidentId) return;
+    if (payload.stage !== "complete" && payload.stage !== "alert") {
+      updateStageNode(payload.stage, payload.status, payload.detail || payload.title);
+    }
+    const evidence = $("evidence-pipeline-state");
+    if (evidence) evidence.textContent = payload.title;
+  });
+  listen("timeline", event => {
+    timeline(event);
+    if (!selected() || state.activeIncident?.id !== incidentId) return;
+    if (!state.activeIncident.events.some(e => e.id === event.id)) {
+      state.activeIncident.events.push(event);
+      if (state.activeTab === "timeline") renderTimelineTab(state.activeIncident);
     }
   });
-
-  es.addEventListener("stage", (ev) => {
-    markSseAlive();
-    try {
-      const payload = JSON.parse(ev.data);
-      if (payload.incident_id !== state.selectedIncidentId) return;
-      if (payload.stage !== "complete" && payload.stage !== "alert") {
-        updateStageNode(payload.stage, payload.status, payload.detail || payload.title);
-      }
-      const evidenceState = $("evidence-pipeline-state");
-      if (evidenceState) evidenceState.textContent = payload.title;
-    } catch {
-      // Ignore malformed SSE payload
-    }
-  });
-
-  es.addEventListener("timeline", (ev) => {
-    markSseAlive();
-    try {
-      const eventRecord = JSON.parse(ev.data);
-      if (!state.activeIncident || state.activeIncident.id !== state.selectedIncidentId) return;
-      const exists = state.activeIncident.events.some((e) => e.id === eventRecord.id);
-      if (!exists) {
-        state.activeIncident.events.push(eventRecord);
-        if (state.activeTab === "timeline") {
-          renderTimelineTab(state.activeIncident);
-        }
-      }
-    } catch {
-      // Ignore malformed SSE payload
-    }
-  });
-
-  es.addEventListener("done", () => {
-    markSseAlive();
-    void finishStream();
-  });
-
+  listen("done", data => finish(data.triage_state));
   es.onerror = () => {
-    state.sseConnected = false;
-    if (state.sse) {
-      state.sse.close();
-      state.sse = null;
-      state.sseIncidentId = null;
-    }
+    if (settled) return;
+    es.close();
+    lastSseAt = 0;
+    run?.log("Updates", "Stream interrupted · checking for results", { tone: "warning" });
   };
 
-  // Polling fallback ONLY updates DOM when SSE is disconnected/quiet so live SSE stage spinners,
-  // open <details> drawers, and operator note input are never clobbered.
-  state.pollTimer = setInterval(async () => {
-    if (settled) {
-      disconnectSse();
-      return;
-    }
-    if (state.sseConnected && Date.now() - state.lastSseAt < 8000) {
-      return;
-    }
+  const timer = setInterval(async () => {
+    if (settled || polling || Date.now() - lastSseAt < 8000) return;
+    polling = true;
     try {
-      const res = await apiJson(`./api/incidents/${encodeURIComponent(incidentId)}`);
-      const detail = res?.incident;
-      if (!detail) return;
-      if (detail.triage_state === "completed" || detail.triage_state === "failed") {
-        await finishStream();
-        return;
-      }
-      if (detail.id === state.selectedIncidentId) {
-        const activeEl = document.activeElement;
-        const typingNote = activeEl && (activeEl.id === "note-text" || activeEl.id === "note-author");
-        state.activeIncident = detail;
-        if (!typingNote) {
-          renderActiveWarRoom();
-        } else {
-          renderTimelineTab(detail);
-        }
-      }
-    } catch {
-      // Ignore transient poll failures while triage is running
+      const { incident } = await apiJson(path, { signal: AbortSignal.timeout(15000) });
+      if (settled || Date.now() - lastSseAt < 8000) return;
+      misses = 0;
+      snapshot(incident);
+      if (["completed", "failed"].includes(incident?.triage_state)) finish(incident.triage_state);
+    } catch (err) {
+      if ([401, 403, 404].includes(err.status) || ++misses >= 5) finish("unavailable");
+    } finally {
+      polling = false;
     }
-  }, 750);
+  }, 1000);
 }
 
 async function selectIncident(id) {
@@ -1142,8 +1144,6 @@ async function selectIncident(id) {
     renderActiveWarRoom();
     if (res.incident.triage_state === "running") {
       connectIncidentStream(id);
-    } else {
-      disconnectSse();
     }
   } catch (err) {
     showToast(err.message, "error");
@@ -1195,7 +1195,11 @@ async function refreshDashboard(selectId = null) {
   }
 }
 
-async function checkMonitorById(id) {
+async function checkMonitorById(id, batch = null) {
+  const run = batch ? batch.run : startActivity("Check service");
+  run?.log("Monitor", batch?.total > 1 ? `Checking service ${batch.index} of ${batch.total}` : "Checking service");
+  let result = "Check failed";
+  let tone = "error";
   state.busyMonitorIds.add(id);
   renderMonitors();
   try {
@@ -1203,7 +1207,12 @@ async function checkMonitorById(id) {
       method: "POST",
     });
     const label = outcome.check.status === "healthy" ? "Online" : capitalize(outcome.check.status);
+    const check = outcome.check;
+    tone = check.status === "healthy" ? "success" : "warning";
+    result = check.status === "healthy" ? "Service online" : check.status === "down" ? "Service down" : "Service degraded";
+    run?.log("Vision", checkSummary(check.http_status, check.latency_ms), { tone });
     if (outcome.incident) {
+      run?.log("Incident", check.status === "healthy" ? "Recovery recorded" : outcome.deduplicated ? "Existing incident updated" : "New incident opened");
       const msg =
         outcome.check.status === "healthy"
           ? `${outcome.monitor.name}: Online (recovery logged on active incident)`
@@ -1222,12 +1231,17 @@ async function checkMonitorById(id) {
   } catch (err) {
     showToast(err.message, "error");
   } finally {
+    if (batch) run?.log("Check", result, { tone });
+    else run?.end(result, { tone });
     state.busyMonitorIds.delete(id);
     renderMonitors();
   }
+  return tone;
 }
 
 async function launchTriage(payload) {
+  const run = startActivity(payload.incident_id ? "Repeat triage" : "Triage incident");
+  run?.log("Incident", "Requesting triage");
   try {
     const res = await apiJson("./api/incidents/triage", {
       method: "POST",
@@ -1237,11 +1251,10 @@ async function launchTriage(payload) {
       res.deduplicated ? "Re-running triage on active incident" : "Triage started",
       "ok",
     );
+    connectIncidentStream(res.incident.id, run);
     await refreshDashboard(res.incident.id);
-    if (!state.sse && state.activeIncident?.id === res.incident.id && state.activeIncident?.triage_state === "running") {
-      connectIncidentStream(res.incident.id);
-    }
   } catch (err) {
+    run?.end("Triage request failed", { tone: "error" });
     showToast(err.message, "error");
   }
 }
@@ -1269,7 +1282,6 @@ function openMonitorTarget(monitorId, showHistory = false) {
     state.activeTab = "evidence";
     void selectIncident(active.id);
   } else {
-    disconnectSse();
     state.selectedMonitorId = mon.id;
     state.selectedIncidentId = null;
     state.activeIncident = null;
@@ -1428,11 +1440,20 @@ function wireEvents() {
     const labelSpan = btn.querySelector("span");
     btn.disabled = true;
     if (labelSpan) labelSpan.textContent = "Checking…";
+    const run = startActivity("Check all services");
+    const monitors = state.monitors.filter(m => !state.busyMonitorIds.has(m.id));
+    let online = 0, failed = 0;
     try {
-      for (const m of state.monitors) {
-        await checkMonitorById(m.id);
+      for (const [i, m] of monitors.entries()) {
+        const tone = await checkMonitorById(m.id, { run, index: i + 1, total: monitors.length });
+        if (tone === "success") online++;
+        if (tone === "error") failed++;
       }
     } finally {
+      const result = monitors.length ? `${online} of ${monitors.length} online` : "Checks already running";
+      run?.end(failed ? `${result} · ${failed} checks failed` : result, {
+        tone: failed ? "error" : online === monitors.length ? "success" : "warning",
+      });
       btn.disabled = false;
       if (labelSpan) labelSpan.textContent = "Check all";
     }
@@ -1467,6 +1488,8 @@ function wireEvents() {
     $("watch-error").hidden = true;
     const label = submitBtn.textContent;
     submitBtn.textContent = id && !repeat ? "Stopping…" : "Checking…";
+    const run = startActivity(repeat ? "Watch service" : id ? "Stop watching" : "Add service");
+    run?.log("Monitor", repeat ? "Requesting a schedule and first check" : id ? "Stopping recurring checks" : "Saving service");
     try {
       const path = id ? `./api/monitors/${encodeURIComponent(id)}/schedule` : "./api/monitors";
       const { monitor } = await apiJson(path, {
@@ -1482,14 +1505,29 @@ function wireEvents() {
         }),
       });
       $("add-monitor-dialog").close();
-      disconnectSse();
       state.selectedMonitorId = monitor.id;
       state.activeIncident = null;
       state.selectedIncidentId = null;
       await refreshDashboard();
-      if (!id && !repeat) await checkMonitorById(monitor.id);
+      if (repeat) {
+        run?.log("Monitor", "Recurring checks enabled");
+        const service = state.monitors.find(m => m.id === monitor.id);
+        if (!service?.schedule?.active || service.schedule.last_error || !monitor.last_checked_at) {
+          run?.end("First check unavailable", { tone: "warning" });
+        } else {
+          const tone = monitor.last_status === "healthy" ? "success" : "warning";
+          run?.log("Vision", checkSummary(monitor.last_http_status, monitor.last_latency_ms), { tone });
+          run?.end(tone === "success" ? "Watching · online" : "Watching · needs attention", { tone });
+        }
+      } else if (id) {
+        run?.end("Recurring checks stopped");
+      } else {
+        const tone = await checkMonitorById(monitor.id, { run, index: 1, total: 1 });
+        run?.end(tone === "error" ? "Added · check failed" : "Service added", { tone });
+      }
       openMonitorTarget(monitor.id, true);
     } catch (err) {
+      run?.end("Monitor request failed", { tone: "error" });
       $("watch-error").textContent = err.message;
       $("watch-error").hidden = false;
     } finally {
@@ -1725,7 +1763,7 @@ void refreshDashboard();
 // Refresh saved evidence only. Never launch a check from the browser timer.
 let refreshingSchedule = false;
 setInterval(async () => {
-  if (document.hidden || refreshingSchedule || state.sse || state.busyMonitorIds.size) return;
+  if (document.hidden || refreshingSchedule || state.triageStreams.has(state.selectedIncidentId) || state.busyMonitorIds.size) return;
   if (!state.monitors.some(m => m.schedule?.active || m.checking)) return;
   if (document.querySelector("dialog[open], details.b3-menu[open], input:focus, textarea:focus")) return;
   refreshingSchedule = true;
