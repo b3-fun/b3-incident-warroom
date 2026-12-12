@@ -41,6 +41,14 @@ interface MonitorRow {
   last_latency_ms: number | null;
 }
 
+export interface Schedule {
+  monitor_id: string;
+  mode: "demo" | "live";
+  next_check_at: string;
+  last_attempt_at: string | null;
+  last_error: string | null;
+}
+
 interface CheckRow {
   id: string;
   monitor_id: string;
@@ -260,6 +268,16 @@ export class WarRoomStore {
         last_http_status INTEGER,
         last_latency_ms REAL
       );
+
+      CREATE TABLE IF NOT EXISTS monitor_schedules (
+        monitor_id TEXT PRIMARY KEY REFERENCES monitors(id) ON DELETE CASCADE,
+        mode TEXT NOT NULL,
+        next_check_at TEXT NOT NULL,
+        last_attempt_at TEXT,
+        last_error TEXT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_schedule_due ON monitor_schedules(mode, next_check_at);
 
       CREATE TABLE IF NOT EXISTS checks (
         id TEXT PRIMARY KEY,
@@ -519,7 +537,7 @@ export class WarRoomStore {
 
     const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
     const recentStmt = this.db.prepare(
-      "SELECT * FROM checks WHERE monitor_id = ? ORDER BY checked_at DESC LIMIT ?",
+      "SELECT * FROM checks WHERE monitor_id = ? ORDER BY checked_at DESC, rowid DESC LIMIT ?",
     );
     const uptimeStmt = this.db.prepare(
       `SELECT COUNT(*) as total,
@@ -544,6 +562,50 @@ export class WarRoomStore {
         uptime_24h_pct: uptime24h,
       };
     });
+  }
+
+  schedules(): Schedule[] {
+    return this.db.prepare("SELECT * FROM monitor_schedules").all() as unknown as Schedule[];
+  }
+
+  getSchedule(id: string): Schedule | null {
+    const row = this.db.prepare("SELECT * FROM monitor_schedules WHERE monitor_id = ?").get(id);
+    return (row as unknown as Schedule | undefined) ?? null;
+  }
+
+  watchingUrl(url: string, mode: Schedule["mode"], exceptId = ""): boolean {
+    return Boolean(this.db.prepare(`SELECT 1 FROM monitors m
+      JOIN monitor_schedules s ON s.monitor_id = m.id
+      WHERE m.url = ? AND s.mode = ? AND m.id != ? LIMIT 1`).get(url, mode, exceptId));
+  }
+
+  schedule(id: string, mode: Schedule["mode"]): void {
+    // Starting an existing watch is idempotent. It must never pull the next check forward.
+    this.db.prepare(`INSERT OR IGNORE INTO monitor_schedules (monitor_id, mode, next_check_at)
+      VALUES (?, ?, ?)`).run(id, mode, new Date().toISOString());
+  }
+
+  pause(id: string): void {
+    this.db.prepare("DELETE FROM monitor_schedules WHERE monitor_id = ?").run(id);
+  }
+
+  dueMonitorIds(mode: Schedule["mode"], now: string): string[] {
+    const rows = this.db.prepare(`SELECT monitor_id FROM monitor_schedules
+      WHERE mode = ? AND next_check_at <= ? ORDER BY next_check_at LIMIT 10`).all(mode, now);
+    return rows.map(row => String(row.monitor_id));
+  }
+
+  claimDueCheck(id: string, mode: Schedule["mode"], now: string, next: string): boolean {
+    // Advance before I/O. Missed intervals are skipped after restarts or delays.
+    const result = this.db.prepare(`UPDATE monitor_schedules
+      SET last_attempt_at = ?, next_check_at = ?, last_error = 'Check interrupted before a response'
+      WHERE monitor_id = ? AND mode = ? AND next_check_at <= ?`).run(now, next, id, mode, now);
+    return result.changes === 1;
+  }
+
+  finishAttempt(id: string, startedAt: string, error: string | null): void {
+    this.db.prepare(`UPDATE monitor_schedules SET last_error = ?
+      WHERE monitor_id = ? AND last_attempt_at = ?`).run(error, id, startedAt);
   }
 
   deleteMonitor(id: string): boolean {

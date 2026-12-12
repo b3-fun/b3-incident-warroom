@@ -26,13 +26,10 @@
   <header class="topbar">
     <div class="b3-topbar topbar-inner">
       <div class="b3-topbar-left topbar-brand">
-        <div class="b3-brand-mark brand-mark" aria-hidden="true">
-          <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
-            <rect width="28" height="28" rx="7" fill="#0c3eff"/>
-            <g transform="translate(14 14) scale(0.076) translate(-160.41 -103.17)">
-              <path d="M231.076 91.958H237.162C243.305 91.958 247.826 91.4364 250.724 90.3931C253.738 89.3499 255.244 86.51 255.244 81.8734C255.244 76.5413 254.201 73.0638 252.115 71.441C250.028 69.7023 245.45 68.8329 238.379 68.8329H236.814L219.246 68.3113L204.287 68.8329C199.187 68.8329 195.303 69.7602 192.637 71.6149C190.087 73.3536 188.812 76.6572 188.812 81.5256V84.6553H156.124C156.124 70.7455 158.326 61.1245 162.731 55.7924C167.252 50.4603 174.265 47.3886 183.77 46.5772C193.391 45.6498 198.671 45.1282 203.076 45.0123C207.597 44.7805 213.393 44.6646 220.463 44.6646H225.158L250.376 45.1862C263.59 45.1862 273.153 47.4465 279.065 51.9672C285.093 56.372 288.106 64.9497 288.106 77.7004C288.106 81.4097 287.875 84.5394 287.411 87.0895C286.947 89.6397 285.904 92.1319 284.281 94.5661C282.774 96.8844 279.876 98.797 275.588 100.304C270.487 101.695 266.894 102.68 264.807 103.26C274.892 104.419 281.789 106.737 285.498 110.215C289.208 113.576 291.062 120.241 291.062 130.21C291.062 140.411 288.164 148.235 282.369 153.683C276.689 159.015 264.46 161.681 245.681 161.681H219.942L199.418 161.507C184.118 161.507 172.932 159.421 165.861 155.248C158.906 150.959 155.428 141.628 155.428 127.254L155.776 120.995H187.595C187.595 127.138 188.638 131.485 190.725 134.035C192.811 136.469 196.868 137.687 202.896 137.687L221.333 137.86H239.074L243.073 138.034C247.594 138.034 251.187 137.281 253.853 135.774C256.635 134.267 258.026 131.311 258.026 126.906C258.026 122.038 256.925 118.734 254.723 116.996C252.52 115.141 248.927 114.214 243.943 114.214L235.423 114.388H209.336V91.958H231.076Z" fill="#ffffff"/>
-              <path d="M29.7458 45.4004H125.369C138.707 45.4004 145.983 46.613 152.046 49.5579C161.4 54.4083 165.211 62.2037 165.211 76.9282C165.211 91.6527 160.014 99.7944 149.101 101.873C160.014 104.731 165.038 113.306 165.038 130.11C165.038 146.913 161.227 152.11 152.046 156.96C146.676 159.732 138.707 160.944 125.369 160.944H29.7458V45.4004ZM114.455 91.4794C121.211 91.4794 123.636 91.133 125.888 90.0936C128.66 88.5345 130.392 85.4164 130.392 81.4321C130.392 77.4478 128.14 73.2903 124.329 71.9045C122.077 71.2116 120.345 71.0384 113.589 71.0384H64.0453V91.4794H114.455ZM114.455 135.133C121.211 135.133 123.636 134.787 125.888 133.747C128.66 132.188 130.392 129.07 130.392 125.086C130.392 121.102 128.14 116.944 124.329 115.558C122.077 114.865 120.345 114.692 113.589 114.692H64.0453V135.133H114.455Z" fill="#ffffff"/>
-            </g>
+        <div class="b3-brand-mark b3-product brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 12V6h22v6M5 21v5h22v-5 M3 17h7l3-6 5 10 3-5h3" />
+            <path class="signal" stroke-width="3.8" d="M27 16h.1" />
           </svg>
         </div>
         <h1 class="brand-heading">Incident War Room</h1>
@@ -44,13 +41,13 @@
           <span id="mode-status-text">Live</span>
         </span>
         <span class="b3-vdiv" aria-hidden="true"></span>
-        <button type="button" id="open-monitor-btn" class="b3-btn b3-btn-raised" data-size="sm" title="Add monitor (n)">
+        <button type="button" id="open-monitor-btn" class="b3-btn b3-btn-brand" data-size="sm" title="Watch my service (n)">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
             <path d="M8 3.25v9.5M3.25 8h9.5"/>
           </svg>
-          <span>Monitor</span>
+          <span>Watch service</span>
         </button>
-        <button type="button" id="open-triage-btn" class="b3-btn b3-btn-brand" data-size="sm" title="Run automated triage (t)">
+        <button type="button" id="open-triage-btn" class="b3-btn b3-btn-raised" data-size="sm" title="Run automated triage (t)">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M9 1.75 3.25 9H8l-1 5.25L12.75 7H8l1-5.25Z"/>
           </svg>
@@ -78,12 +75,12 @@
         <div class="kpi-sub tabular-nums" id="kpi-incidents-sub">0 open · 0 acknowledged</div>
       </div>
       <div class="kpi-cell">
-        <div class="b3-label">Monitors healthy</div>
+        <div class="b3-label">Latest checks passing</div>
         <div class="b3-kpi" id="kpi-monitors">—</div>
         <div class="kpi-sub tabular-nums" id="kpi-monitors-sub">Loading targets…</div>
       </div>
       <div class="kpi-cell">
-        <div class="b3-label">24h SLO uptime</div>
+        <div class="b3-label">Healthy checks · 24h</div>
         <div class="b3-kpi" id="kpi-uptime">—</div>
         <div class="kpi-sub tabular-nums" id="kpi-uptime-sub">0 probes in last 24h</div>
       </div>
@@ -94,12 +91,16 @@
       </div>
     </section>
 
+    <div id="retry-panel" class="b3-card" role="alert" hidden>
+      <span>Couldn’t refresh service health.</span>
+      <button id="retry-btn" type="button" class="b3-btn b3-btn-raised" data-size="sm">Retry</button>
+    </div>
     <div class="workspace">
       <aside class="rail-col" aria-label="Monitors and recent incidents">
         <!-- Monitored Targets OvCard -->
         <section class="b3-card" data-kind="box">
           <div class="b3-panel-head">
-            <h2 class="panel-heading">Monitored targets</h2>
+            <h2 class="panel-heading">Services</h2>
             <button type="button" id="check-all-btn" class="b3-btn b3-btn-raised" data-size="sm">
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.6"/>
@@ -108,9 +109,12 @@
               <span>Check all</span>
             </button>
           </div>
+          <div id="health-map">
+          <div class="monitor-labels"><span>Service</span><span>Last 10</span><span>Latency</span></div>
           <ul id="monitors-list" class="b3-rows monitors-list">
             <li class="empty-state">Loading monitors…</li>
           </ul>
+          </div>
         </section>
 
         <!-- Recent Incidents OvCard -->
@@ -134,17 +138,14 @@
 
       <!-- Active Incident Detail OvCard -->
       <section class="b3-card warroom-col" data-kind="box" aria-label="Incident details">
+        <section id="watch-panel" aria-label="Service schedule" hidden></section>
         <div id="warroom-empty" class="warroom-empty">
-          <div class="b3-well empty-well">
-            <h2 class="empty-well-title">Select an incident or run a live triage</h2>
-            <p class="empty-well-desc">
-              Capture HTTP telemetry, visual outage screenshots, isolated sandbox diagnostics, and actionable remediation steps in one run.
-            </p>
+          <div id="check-evidence"></div>
             <div class="empty-actions">
+              <button type="button" id="preview-recovery" class="b3-btn b3-btn-raised" data-size="sm" hidden>Try a simulated outage</button>
               <button type="button" id="empty-triage-btn" class="b3-btn b3-btn-raised" data-size="sm">Run triage</button>
-              <button type="button" id="empty-monitor-btn" class="b3-btn b3-btn-raised" data-size="sm">Add monitor</button>
+              <button type="button" id="empty-monitor-btn" class="b3-btn b3-btn-brand" data-size="sm">Watch my service</button>
             </div>
-          </div>
         </div>
 
         <div id="warroom-active" class="warroom-active" hidden>
@@ -241,37 +242,54 @@
   <dialog id="add-monitor-dialog" class="modal-dialog" closedby="any" aria-labelledby="add-monitor-title">
     <div class="modal-header">
       <div>
-        <div class="b3-label">Synthetic monitor</div>
-        <h2 id="add-monitor-title">Add monitored target</h2>
+        <div class="b3-label">Service check</div>
+        <h2 id="add-monitor-title">Watch my service</h2>
       </div>
       <button type="button" class="b3-btn b3-btn-raised dialog-close" data-size="sm" data-icon data-close-dialog="add-monitor-dialog" aria-label="Close dialog">✕</button>
     </div>
     <form id="add-monitor-form" class="modal-form">
-      <label class="field">
-        <span>Target name</span>
-        <input type="text" name="name" class="b3-input b3-sunken" required autofocus placeholder="e.g. Payments API">
-      </label>
-      <label class="field">
-        <span>Endpoint URL</span>
-        <input type="url" name="url" class="b3-input b3-sunken" required placeholder="https://api.example.com/health">
-      </label>
-      <div class="field-row">
+      <div id="watch-create">
         <label class="field">
-          <span>Expected HTTP status</span>
-          <input type="number" name="expected_status" class="b3-input b3-sunken" value="200" min="100" max="599">
+          <span>Service URL</span>
+          <input type="url" name="url" class="b3-input b3-sunken" required autofocus placeholder="https://api.example.com/health">
         </label>
-        <label class="field">
-          <span>SLA latency budget (ms)</span>
-          <input type="number" name="sla_ms" class="b3-input b3-sunken" value="2500" min="50" max="60000">
-        </label>
+        <button type="button" id="try-recovery" class="b3-btn b3-btn-quiet" data-size="sm" hidden>Try an outage and recovery</button>
+        <details id="watch-options">
+          <summary>Name and expected response</summary>
+          <label class="field">
+            <span>Service name</span>
+            <input type="text" name="name" class="b3-input b3-sunken" placeholder="Use hostname">
+          </label>
+          <div class="field-row">
+            <label class="field">
+              <span>HTTP status</span>
+              <input type="number" name="expected_status" class="b3-input b3-sunken" value="200" min="100" max="599">
+            </label>
+            <label class="field">
+              <span>Latency limit (ms)</span>
+              <input type="number" name="sla_ms" class="b3-input b3-sunken" value="2500" min="50" max="60000">
+            </label>
+          </div>
+          <label class="field">
+            <span>Required text (optional)</span>
+            <input type="text" name="expected_text" class="b3-input b3-sunken" placeholder="Operational">
+          </label>
+        </details>
       </div>
-      <label class="field">
-        <span>Expected body text (optional)</span>
-        <input type="text" name="expected_text" class="b3-input b3-sunken" placeholder='e.g. Operational or "status":"ok"'>
+      <p id="watch-target" hidden></p>
+      <label id="watch-choice" class="checkbox-row">
+        <input type="checkbox" id="watch-repeat">
+        <span id="watch-frequency"></span>
       </label>
+      <p id="watch-note"></p>
+      <label id="watch-auth" class="field" hidden>
+        <span>Operator token</span>
+        <input type="password" autocomplete="off" id="watch-token" class="b3-input b3-sunken">
+      </label>
+      <p id="watch-error" class="check-error" role="alert" hidden></p>
       <div class="modal-footer">
         <button type="button" class="b3-btn b3-btn-quiet dialog-close" data-size="sm" data-close-dialog="add-monitor-dialog">Cancel</button>
-        <button type="submit" class="b3-btn b3-btn-brand" data-size="sm">Save monitor</button>
+        <button type="submit" class="b3-btn b3-btn-brand" data-size="sm">Check once</button>
       </div>
     </form>
   </dialog>

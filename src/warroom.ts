@@ -54,6 +54,9 @@ export class WarRoomEngine {
 
   private readonly subscribers = new Map<string, Set<SseListener>>();
   private readonly inflight = new Map<string, Promise<IncidentDetail>>();
+  private readonly checks = new Map<string, Promise<MonitorCheckOutcome>>();
+  private readonly scheduled = new Set<string>();
+  private closing = false;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(store: WarRoomStore, b3iq: B3iqClient, config: WarRoomConfig) {
@@ -129,14 +132,22 @@ export class WarRoomEngine {
     });
   }
 
-  async checkMonitor(monitorId: string): Promise<MonitorCheckOutcome> {
+  checkMonitor(monitorId: string): Promise<MonitorCheckOutcome> {
+    const pending = this.checks.get(monitorId);
+    if (pending) return pending;
+    const run = this.performCheck(monitorId).finally(() => this.checks.delete(monitorId));
+    this.checks.set(monitorId, run);
+    return run;
+  }
+
+  private async performCheck(monitorId: string): Promise<MonitorCheckOutcome> {
     const monitor = this.store.getMonitor(monitorId);
     if (!monitor) {
       throw new Error(`Monitor not found: ${monitorId}`);
     }
 
     const scrape = this.config.demoMode
-      ? demoVisionScrape(monitor.url)
+      ? demoVisionScrape(monitor.url, !monitor.last_checked_at && new URL(monitor.url).hostname === "recovery.example")
       : await this.b3iq.visionScrape(monitor.url);
 
     const evaluation = evaluateCheckHealth({
@@ -183,15 +194,18 @@ export class WarRoomEngine {
     } else {
       const fp = buildIncidentFingerprint(monitor.url);
       const active = this.store.findActiveIncidentByFingerprint(fp);
-      if (active) {
-        this.recordAndBroadcastEvent({
-          incident_id: active.id,
-          stage: "monitor",
-          kind: "info",
-          title: `Recovery signal observed on ${monitor.name}`,
-          detail: `HTTP ${scrape.status_code} in ${Math.round(scrape.latency_ms)}ms (within ${monitor.sla_ms}ms SLA). Confirm stability and resolve.`,
-          data: { http_status: scrape.status_code, latency_ms: scrape.latency_ms },
-        });
+      if (active && (active.monitor_id ? active.monitor_id === monitor.id : active.url === monitor.url)) {
+        // A recovery is a transition, not a new incident event on every green poll.
+        if (monitor.last_status !== "healthy" || !monitor.last_checked_at || monitor.last_checked_at < active.created_at) {
+          this.recordAndBroadcastEvent({
+            incident_id: active.id,
+            stage: "monitor",
+            kind: "info",
+            title: `Recovery signal observed on ${monitor.name}`,
+            detail: `HTTP ${scrape.status_code} in ${Math.round(scrape.latency_ms)}ms (within ${monitor.sla_ms}ms SLA). Confirm stability and resolve.`,
+            data: { http_status: scrape.status_code, latency_ms: scrape.latency_ms, checked_at: check.checked_at },
+          });
+        }
         incident = this.store.getIncident(active.id);
         deduplicated = true;
       }
@@ -707,35 +721,95 @@ export class WarRoomEngine {
     return finalDetail;
   }
 
-  startBackgroundPolling(): void {
-    if (this.config.autoPollIntervalS <= 0 || this.pollTimer) return;
-    const intervalMs = Math.max(15, this.config.autoPollIntervalS) * 1000;
-    this.pollTimer = setInterval(() => {
-      void this.pollAllMonitors();
-    }, intervalMs);
-    this.pollTimer.unref();
+  get mode(): "demo" | "live" {
+    return this.config.demoMode ? "demo" : "live";
   }
 
-  private async pollAllMonitors(): Promise<void> {
-    const monitors = this.store.listMonitorsWithChecks(1).filter((m) => m.enabled);
-    for (const m of monitors) {
-      try {
-        await this.checkMonitor(m.id);
-      } catch {
-        // Keep background loop resilient; errors surface on manual check/triage
-      }
+  get intervalSeconds(): number {
+    if (!this.config.demoMode && !this.config.monitorToken) return 0;
+    return this.config.autoPollIntervalS;
+  }
+
+  listServices() {
+    const schedules = new Map(this.store.schedules().map(row => [row.monitor_id, row]));
+    return this.store.listMonitorsWithChecks(20).map(m => {
+      const saved = schedules.get(m.id);
+      const active = saved?.mode === this.mode && this.intervalSeconds > 0;
+      return {
+        ...m,
+        checking: this.checks.has(m.id),
+        schedule: saved ? {
+          active,
+          next_check_at: active ? saved.next_check_at : null,
+          last_attempt_at: saved.last_attempt_at,
+          last_error: this.scheduled.has(m.id) ? null : saved.last_error,
+        } : null,
+      };
+    });
+  }
+
+  async watch(id: string): Promise<void> {
+    if (!this.intervalSeconds) throw new Error("Monitoring is disabled");
+    this.store.schedule(id, this.mode);
+    await this.runScheduled(id);
+  }
+
+  private async runScheduled(id: string, now = new Date()): Promise<void> {
+    if (this.closing || !this.intervalSeconds || this.scheduled.has(id)) return;
+    const started = now.toISOString();
+    const next = new Date(now.getTime() + this.intervalSeconds * 1000).toISOString();
+    if (!this.store.claimDueCheck(id, this.mode, started, next)) return;
+    this.scheduled.add(id);
+    let failure = null;
+    try {
+      await this.checkMonitor(id);
+    } catch {
+      // A failed provider request says nothing about the service's availability.
+      failure = "Check failed before a response. The last service result is unchanged.";
+    } finally {
+      this.scheduled.delete(id);
+      if (!this.closing) this.store.finishAttempt(id, started, failure);
     }
   }
 
+  async pollDue(now?: Date): Promise<void> {
+    if (!this.intervalSeconds || this.closing) return;
+    const ids = this.store.dueMonitorIds(this.mode, (now ?? new Date()).toISOString());
+    for (const id of ids) {
+      if (this.closing) return;
+      await this.runScheduled(id, now);
+    }
+  }
+
+  startBackgroundPolling(): void {
+    if (!this.intervalSeconds || this.pollTimer) return;
+    let running = false;
+    const tick = async () => {
+      if (running) return;
+      running = true;
+      try {
+        await this.pollDue();
+      } catch {
+        console.error("[warroom] Could not update scheduled checks");
+      } finally {
+        running = false;
+      }
+    };
+    void tick();
+    this.pollTimer = setInterval(tick, 1000);
+    this.pollTimer.unref();
+  }
+
   async shutdown(): Promise<void> {
+    this.closing = true;
     if (this.pollTimer) {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
     }
     this.subscribers.clear();
-    if (this.inflight.size > 0) {
+    if (this.inflight.size > 0 || this.checks.size > 0) {
       await Promise.race([
-        Promise.allSettled([...this.inflight.values()]),
+        Promise.allSettled([...this.inflight.values(), ...this.checks.values()]),
         new Promise((resolve) => setTimeout(resolve, 5000)),
       ]);
     }

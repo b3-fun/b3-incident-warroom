@@ -11,6 +11,7 @@ export interface WarRoomConfig {
   demoMode: boolean;
   probeTimeoutMs: number;
   autoPollIntervalS: number;
+  monitorToken: string | null;
   seedDefaults: boolean;
   alertActionRef: string | null;
   alertActionChannel: string | null;
@@ -42,6 +43,11 @@ function cleanOptional(value: string | undefined): string | null {
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): WarRoomConfig {
+  const demoMode = parseBool(env.DEMO_MODE, false);
+  const token = cleanOptional(env.MONITOR_TOKEN);
+  const monitorToken = token && token.length >= 24 ? token : null;
+  const rawInterval = env.AUTO_POLL_INTERVAL_S?.trim() || (demoMode ? "30" : "0");
+  const interval = /^\d+$/.test(rawInterval) ? Number(rawInterval) : 0;
   const dataDir = path.resolve(env.DATA_DIR?.trim() || "./data");
   const apiUrl = (
     env.B3IQ_API_URL?.trim() ||
@@ -59,10 +65,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): WarRoomConfig 
     b3iqApiUrl: apiUrl,
     b3iqApiKey: apiKey,
     b3iqModel: model,
-    demoMode: parseBool(env.DEMO_MODE, false),
+    demoMode,
+    monitorToken,
     probeTimeoutMs: parsePositiveInt(env.PROBE_TIMEOUT_MS, 25000) || 25000,
-    autoPollIntervalS: parsePositiveInt(env.AUTO_POLL_INTERVAL_S, 0),
-    seedDefaults: parseBool(env.SEED_DEFAULT_MONITORS, true),
+    // A public deploy must never enroll visitors or inherited sample rows by default.
+    autoPollIntervalS: (demoMode || monitorToken) && interval >= (demoMode ? 5 : 60) && interval <= 86400
+      ? interval : 0,
+    seedDefaults: parseBool(env.SEED_DEFAULT_MONITORS, demoMode),
     alertActionRef: cleanOptional(env.ALERT_ACTION_REF),
     alertActionChannel: cleanOptional(env.ALERT_ACTION_CHANNEL),
     alertSlackWebhookUrl: cleanOptional(env.ALERT_SLACK_WEBHOOK_URL),

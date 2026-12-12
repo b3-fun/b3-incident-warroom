@@ -904,3 +904,100 @@ describe("b3-incident-warroom integration & unit tests", () => {
     }
   });
 });
+
+describe("per-service opt-in watches", () => {
+  const token = "operator-test-key-for-local-fixture";
+  const authorized = { Authorization: `Bearer ${token}` };
+  const post = (body: object, headers = {}) => ({
+    method: "POST", headers: { "Content-Type": "application/json", ...headers },
+    body: JSON.stringify(body),
+  });
+
+  it("starts with no live schedules or sample cron, even when an interval alone is set", () => {
+    assert.equal(loadConfig({}).seedDefaults, false);
+    assert.equal(loadConfig({ AUTO_POLL_INTERVAL_S: "300" }).autoPollIntervalS, 0);
+    assert.equal(loadConfig({ AUTO_POLL_INTERVAL_S: "59", MONITOR_TOKEN: token }).autoPollIntervalS, 0);
+    assert.equal(loadConfig({ AUTO_POLL_INTERVAL_S: "300s", MONITOR_TOKEN: token }).autoPollIntervalS, 0);
+    assert.doesNotMatch(fs.readFileSync("routines/health-probe.yaml", "utf8"), /cron:|cloudflarestatus/);
+  });
+
+  it("requires operator approval for live enrollment and deletion, coalesces checks and keeps failures visible", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "warroom-watch-"));
+    const cfg = loadConfig({ DATA_DIR: dir, AUTO_POLL_INTERVAL_S: "900", MONITOR_TOKEN: token });
+    const store = new WarRoomStore(cfg.dbPath, { seedDefaults: true });
+    const client = new B3iqClient(cfg);
+    const probes: string[] = [];
+    client.visionScrape = async (url) => {
+      probes.push(url);
+      await Promise.resolve();
+      throw new Error("do not expose private provider output");
+    };
+    const engine = new WarRoomEngine(store, client, cfg);
+    const app = createApp(engine);
+    try {
+      const service = { name: "Billing", url: "https://billing.example/health" };
+      const id = store.createMonitor(service).id;
+      const path = `/api/monitors/${id}`;
+      assert.equal((await app.request("/api/monitors", post({ ...service, watch: true }))).status, 403);
+      assert.equal((await app.request(path + "/schedule", post({ enabled: true }, { Authorization: "Bearer bad" }))).status, 403);
+      assert.equal((await app.request("/api/monitors", post({ ...service, url: "https://user:pass@billing.example" }))).status, 400);
+      await engine.pollDue();
+      assert.equal(probes.length, 0);
+      assert.equal((await app.request(path + "/schedule", post({ enabled: true }, authorized))).status, 200);
+      assert.deepEqual(probes, [service.url]);
+      const duplicate = await app.request("/api/monitors", post({ ...service, watch: true }, authorized));
+      assert.equal(duplicate.status, 409);
+      const saved = store.getSchedule(id)!;
+      assert.match(saved.last_error || "", /failed before a response/);
+      const listing = await (await app.request("/api/monitors")).text();
+      assert.ok(!listing.includes(token) && !listing.includes("private provider"));
+      assert.equal(store.getMonitor(id)!.last_status, "unknown");
+      assert.equal((await app.request(path, { method: "DELETE" })).status, 403);
+      assert.equal((await app.request(path + "/schedule", post({ enabled: false }))).status, 403);
+      await engine.watch(id);
+      assert.equal(probes.length, 1);
+      const due = new Date(saved.next_check_at);
+      await Promise.allSettled([engine.pollDue(due), engine.pollDue(due), engine.checkMonitor(id)]);
+      assert.equal(probes.length, 2);
+      assert.equal((await app.request(path + "/schedule", post({ enabled: false }, authorized))).status, 200);
+      assert.equal(store.getSchedule(id), null);
+    } finally {
+      await engine.shutdown();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("survives restart, skips missed slots, logs recovery once and stops without erasing history", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "warroom-watch-demo-"));
+    const cfg = loadConfig({ DATA_DIR: dir, DEMO_MODE: "1", AUTO_POLL_INTERVAL_S: "30" });
+    let engine = new WarRoomEngine(new WarRoomStore(cfg.dbPath), new B3iqClient(cfg), cfg);
+    try {
+      const app = createApp(engine);
+      const res = await app.request("/api/monitors", post({ url: "https://recovery.example/health", watch: true }));
+      assert.equal(res.status, 201);
+      const { monitor } = await res.json() as { monitor: { id: string; last_http_status: number } };
+      assert.equal(monitor.last_http_status, 502);
+      const { id } = monitor;
+      const first = engine.store.getSchedule(id)!;
+      assert.equal(Date.parse(first.next_check_at) - Date.parse(first.last_attempt_at!), 30_000);
+      await engine.shutdown();
+      engine = new WarRoomEngine(new WarRoomStore(cfg.dbPath), new B3iqClient(cfg), cfg);
+      const due = Date.parse(first.next_check_at);
+      await engine.pollDue(new Date(due - 1));
+      assert.equal(engine.listServices()[0].recent_checks.length, 1);
+      await engine.pollDue(new Date(due + 120_000));
+      assert.deepEqual(engine.listServices()[0].recent_checks.map(c => c.http_status), [502, 200]);
+      await engine.pollDue(new Date(due + 150_000));
+      const incident = engine.store.listIncidents()[0];
+      assert.equal(incident.status, "open");
+      const events = engine.store.getIncidentDetail(incident.id)!.events;
+      assert.equal(events.filter(e => e.title.includes("Recovery signal observed")).length, 1);
+      engine.store.pause(id);
+      await engine.pollDue(new Date(due + 240_000));
+      assert.equal(engine.listServices()[0].recent_checks.length, 3);
+    } finally {
+      await engine.shutdown();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

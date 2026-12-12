@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -103,10 +104,26 @@ export function createApp(engine: WarRoomEngine): Hono {
     return c.json(overview);
   });
 
+  function canSchedule(auth: string | undefined, mode = engine.mode): boolean {
+    if (mode === "demo" && engine.mode === "demo") return true;
+    const secret = engine.config.monitorToken;
+    if (!secret || !auth?.startsWith("Bearer ")) return false;
+    const supplied = Buffer.from(auth.slice(7));
+    const expected = Buffer.from(secret);
+    return supplied.length === expected.length && timingSafeEqual(supplied, expected);
+  }
+
+  const forbidden = { error: { code: "forbidden", message: "A valid operator token is required." } };
+  const duplicate = { error: { code: "already_watching", message: "This URL is already on a schedule." } };
+  const disabled = { error: { code: "disabled", message: "Scheduled checks are disabled on this deployment." } };
+
   // Monitors CRUD + Check + Routine trigger
   app.get("/api/monitors", (c) => {
-    const monitors = engine.store.listMonitorsWithChecks(20);
-    return c.json({ monitors });
+    return c.json({
+      monitors: engine.listServices(),
+      interval_seconds: engine.intervalSeconds,
+      mode: engine.mode,
+    });
   });
 
   app.post("/api/monitors", async (c) => {
@@ -117,6 +134,22 @@ export function createApp(engine: WarRoomEngine): Hono {
         400,
       );
     }
+    if (body.watch === true) {
+      if (!engine.intervalSeconds) return c.json(disabled, 403);
+      if (!canSchedule(c.req.header("Authorization"))) return c.json(forbidden, 403);
+    }
+    let target;
+    try {
+      target = new URL(body.url);
+    } catch {
+      return c.json({ error: { code: "invalid_request", message: "Enter a valid HTTP or HTTPS URL." } }, 400);
+    }
+    if (target.username || target.password) {
+      return c.json({ error: { code: "invalid_request", message: "Remove credentials from the URL." } }, 400);
+    }
+    if (body.watch === true && engine.store.watchingUrl(target.href, engine.mode)) {
+      return c.json(duplicate, 409);
+    }
     const monitor = engine.store.createMonitor({
       name: typeof body.name === "string" ? body.name : "",
       url: body.url,
@@ -126,11 +159,42 @@ export function createApp(engine: WarRoomEngine): Hono {
         typeof body.expected_text === "string" ? body.expected_text : undefined,
       sla_ms: typeof body.sla_ms === "number" ? body.sla_ms : undefined,
     });
+    if (body.watch === true) {
+      await engine.watch(monitor.id);
+      return c.json({ monitor: engine.store.getMonitor(monitor.id) }, 201);
+    }
     return c.json({ monitor }, 201);
+  });
+
+  app.post("/api/monitors/:id/schedule", async (c) => {
+    const id = c.req.param("id");
+    const body = await c.req.json().catch(() => null);
+    if (typeof body?.enabled !== "boolean") {
+      return c.json({ error: { code: "invalid_request", message: "Supply enabled as true or false." } }, 400);
+    }
+    const saved = engine.store.getSchedule(id);
+    if (!canSchedule(c.req.header("Authorization"), saved?.mode)) return c.json(forbidden, 403);
+    const monitor = engine.store.getMonitor(id);
+    if (!monitor) {
+      return c.json({ error: { code: "not_found", message: "Service not found." } }, 404);
+    }
+    if (body.enabled) {
+      if (!engine.intervalSeconds) return c.json(disabled, 403);
+      if (engine.store.watchingUrl(monitor.url, engine.mode, id)) return c.json(duplicate, 409);
+      if (saved && saved.mode !== engine.mode) {
+        return c.json({ error: { code: "mode_changed", message: "Remove the previous schedule first." } }, 409);
+      }
+      await engine.watch(id);
+    } else {
+      engine.store.pause(id);
+    }
+    return c.json({ monitor: engine.store.getMonitor(id), enabled: body.enabled });
   });
 
   app.delete("/api/monitors/:id", (c) => {
     const id = c.req.param("id");
+    const saved = engine.store.getSchedule(id);
+    if (saved && !canSchedule(c.req.header("Authorization"), saved.mode)) return c.json(forbidden, 403);
     const deleted = engine.store.deleteMonitor(id);
     if (!deleted) {
       return c.json(

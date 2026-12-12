@@ -1,6 +1,6 @@
-<p align="center">
-  <img src="./assets/hero-banner.png" alt="Incident War Room on B3IQ" width="880" />
-</p>
+# Incident War Room
+
+**Checkout just returned HTTP 200. Is the incident over?** Select the failed check to see when the service crossed its latency limit. Compare it with the recovery response before resolving the incident.
 
 <p align="center">
   <a href="https://b3iq.org/deploy?repo=https://github.com/b3-fun/b3-incident-warroom">
@@ -20,80 +20,47 @@
 </p>
 
 <p align="center">
-  <a href="https://incident-warroom.b3iq.app"><b>Live App</b></a> &middot;
-  <a href="#live-walkthrough">Demo</a> &middot;
-  <a href="#architecture">Architecture</a> &middot;
-  <a href="#b3iq-vs-diy-stack">B3IQ vs. DIY</a> &middot;
-  <a href="#quickstart">Quickstart</a> &middot;
-  <a href="https://b3iq.org/platform/templates">All Templates</a>
+  <img src="./assets/preview.png" alt="Incident War Room showing a simulated 502 outage and the next healthy checkout response" width="1040" />
 </p>
 
-Monitors target URLs on scheduled B3IQ Routines and deduplicates incidents in SQLite. When a target degrades, a five-stage SSE pipeline captures live browser evidence, runs an `egress: deny` Firecracker diagnostic probe, checks Hacker News for outage threads, and drafts a blameless postmortem.
+## Watch a service
 
-<p align="center">
-  <img src="./assets/preview.png" alt="Incident War Room live on B3IQ" width="880" />
-</p>
+1. Choose **Watch service** and enter a public URL you have permission to check. **Name and expected response** lets you change the defaults of HTTP 200 and 2,500 ms.
+2. Select **Check once**, or opt into **Repeat** and choose **Start watching** if scheduling is available. The first check runs immediately. The dashboard shows the last result and the next scheduled check.
+3. Open **View active incident** to inspect evidence. **Run triage** gathers additional diagnostics. The first healthy response records recovery and leaves the incident open for review.
+4. Resolve the incident and **Export postmortem** or **Export JSON**. **Stop watching** cancels future checks and keeps the history.
 
-## Live Walkthrough
+## Run locally
 
-<p align="center">
-  <img src="./assets/demo.gif" alt="Incident War Room animated walkthrough on incident-warroom.b3iq.app" width="880" />
-</p>
-
-<p align="center"><em>Running a live 5-stage SRE triage and postmortem pipeline on incident-warroom.b3iq.app.</em></p>
-
-## Architecture
-
-<p align="center">
-  <img src="./assets/architecture.png" alt="Incident War Room B3IQ architecture" width="880" />
-</p>
-
-<p align="center"><em>Scheduled B3IQ Routines, Managed Browsers, Render captures, Firecracker probes, and SQLite run from one b3iq.yaml.</em></p>
-
-## B3IQ vs. DIY Stack
-
-<p align="center">
-  <img src="./assets/stack-comparison.png" alt="B3IQ vs. DIY Stack — Incident War Room" width="880" />
-</p>
-
-<p align="center"><em>Right-sized 512 MiB B3IQ service with Qwen 3.5 9B FP8 token parity (Dec 2026 list prices; solo hobby free tiers differ). Methodology and raw JSON in <a href="https://github.com/b3-fun/b3-platform-benchmarks">b3-fun/b3-platform-benchmarks</a>.</em></p>
-
-<details>
-<summary><strong>View full 3-tier cost breakdown (Solo / Team / Scale)</strong></summary>
-
-<br/>
-
-| Stack | Vendors | External Keys | Solo (100/mo) | Team (1,000/mo · 4 devs) | Scale (10,000/mo · 5 devs) |
-| :--- | :---: | :---: | ---: | ---: | ---: |
-| **B3IQ Platform** (`512 MiB` · `b3iq.yaml`) | **1** | **0** | `$6.16` | **`$10.74`** | `$56.47` |
-| **Vercel + Turso + Browserless + OpenRouter** | 4 | 3 | `$0.14` | `$135.40` | `$283.00` |
-| **Railway + E2B + Browserless + OpenRouter** | 4 | 3 | `$5.14` | `$196.56` | `$325.62` |
-
-</details>
-
-## Quickstart
+From the repository root with Node.js 24 or newer, run
 
 ```bash
-# Deploy directly from GitHub on B3IQ (zero secrets required)
-npx b3iq deploy https://github.com/b3-fun/b3-incident-warroom
-
-# Local tests & offline demo
-npm install && npm test
-DEMO_MODE=1 npm start   # http://localhost:8000
+npm ci
+npm test
+npm run typecheck
+HOST=127.0.0.1 DATA_DIR=./data/demo npm run demo
 ```
 
-<details>
-<summary><strong>Triage stages, API & CI evals</strong></summary>
+Open [localhost:8000](http://127.0.0.1:8000). Select **Watch service → Try an outage and recovery → Start watching**. Demo mode simulates an HTTP 502 followed by HTTP 200 without contacting the endpoint. Use **Check** for the next response or wait 30 seconds. The screenshot uses a five-second demo interval.
 
-<br/>
+## Enable live monitoring
 
-- **5-stage pipeline:** Browser scrape -> Render screenshot -> Firecracker TLS/header probe -> `io.b3os/hacker-news` outage correlation -> postmortem synthesis.
-- **Endpoints:** `GET /healthz`, `GET/POST /api/monitors`, `POST /api/incidents/triage`, `GET /api/incidents/:id/stream` (SSE), `POST /api/eval`.
-- **Routine & storage:** `health-probe` routine plus a `2 GiB` `/data` SQLite volume for monitors and deduped timelines.
-- **CI evals:** `b3iq.yaml` runs `evals/cases.jsonl` checking severity classification and postmortem completeness.
+Deploy [b3iq.yaml](./b3iq.yaml). A new live deployment starts empty with manual checks available. The manifest mounts persistent SQLite storage at `/data`.
 
-</details>
+- Set `MONITOR_TOKEN` as a service secret with at least 24 random characters. Set `AUTO_POLL_INTERVAL_S` to a whole number from 60 to 86,400. Restart the service. Missing or invalid settings disable recurring live checks.
+- Enter the token over HTTPS to start or stop a watch. Choose **Schedule** for a previously saved service. Existing unscheduled services require an explicit opt-in.
+- Each active watch checks while the service runs. A 900-second interval means about 96 checks per day per URL. Live checks and triage use credits.
+
+The operator token protects scheduling and deletion of scheduled services. The dashboard, manual checks, triage and history remain shared. Restrict access to the public service and keep secrets out of monitored URLs and responses.
+
+For a local live run, unset `DEMO_MODE`, configure `B3IQ_API_URL` and supply `B3IQ_API_KEY` as a secret if your gateway requires it. Use `HOST=127.0.0.1 DATA_DIR=./data/live npm start` to keep live history separate.
+
+## API and upgrades
+
+`POST /api/monitors` saves a URL. Add `"watch": true` and the operator bearer token to start a live watch. Use `POST /api/monitors/:id/check` for a single check or `POST /api/monitors/:id/schedule` with `{"enabled":false}` and the token to stop.
+
+The bundled [health probe](./routines/health-probe.yaml) runs on demand with an explicit URL. If an older deployment registered the sample Cloudflare cron separately, disable it there.
 
 ---
 
-Apache-2.0 · Built on [B3IQ](https://b3iq.org) · [Browse all templates](https://b3iq.org/platform/templates)
+[Apache 2.0](./LICENSE) · [B3IQ](https://b3iq.org) · [Browse templates](https://b3iq.org/platform/templates)

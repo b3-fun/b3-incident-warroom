@@ -1,6 +1,6 @@
 version: 1
 name: incident-warroom
-description: Always-on SRE incident war room with persistent SQLite memory, automated Vision/Render/Sandbox triage, Hacker News outage correlation, and zero external keys.
+description: Check a service URL, opt in to recurring health checks and track incidents through recovery.
 
 infer:
   models:
@@ -27,7 +27,7 @@ volumes:
 
 services:
   - name: warroom
-    description: Always-on SRE Incident War Room UI, durable SQLite ledger, SSE multi-primitive triage engine, and postmortem exporter.
+    description: Service checks, a persistent SQLite incident timeline, investigation tools and postmortem export.
     build:
       template: base
       lockfiles: [package.json, package-lock.json]

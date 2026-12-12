@@ -16,10 +16,12 @@ const ICONS = {
 const state = {
   overview: null,
   monitors: [],
+  interval: 0,
   incidents: [],
   filter: "all",
   search: "",
   selectedIncidentId: null,
+  selectedMonitorId: null,
   activeIncident: null,
   activeTab: "rca",
   sse: null,
@@ -124,16 +126,12 @@ function incidentStatusMeta(status) {
 }
 
 function monitorStatusPill(status) {
-  switch (status) {
-    case "healthy":
-      return `<span class="b3-pill" data-tone="success"><span class="b3-live-dot" aria-hidden="true"></span><span>Online</span></span>`;
-    case "degraded":
-      return `<span class="b3-pill" data-tone="warning"><span class="b3-live-dot" data-state="warn" aria-hidden="true"></span><span>Degraded</span></span>`;
-    case "down":
-      return `<span class="b3-pill" data-tone="error"><span class="b3-live-dot" data-state="down" aria-hidden="true"></span><span>Down</span></span>`;
-    default:
-      return `<span class="b3-pill" data-tone="quiet">${ICONS.clock}<span>Pending</span></span>`;
-  }
+  const [tone, icon, label] = {
+    healthy: ["success", ICONS.circleCheck, "Online"],
+    degraded: ["warning", ICONS.triangleAlert, "Degraded"],
+    down: ["error", ICONS.alertCircle, "Down"],
+  }[status] || ["quiet", ICONS.clock, "Unchecked"];
+  return `<span class="b3-pill" data-tone="${tone}">${icon}${label}</span>`;
 }
 
 function isRedundantSummary(rootCause, summary) {
@@ -169,12 +167,12 @@ function showToast(message, tone = "info") {
 async function apiJson(path, options = {}) {
   const res = await fetch(path, {
     cache: "no-store",
+    ...options,
     headers: {
       Accept: "application/json",
       ...(options.body ? { "Content-Type": "application/json" } : {}),
       ...(options.headers || {}),
     },
-    ...options,
   });
   const text = await res.text();
   let data = null;
@@ -254,32 +252,15 @@ function initDialogFallbacks() {
   }
 }
 
-/* Compact Inline Probe History Bars (no awkward full-width dashed void) */
-function renderUptimeBars(checks, slaMs) {
-  const slots = 10;
-  const list = Array.isArray(checks) ? checks.slice(-slots) : [];
-  if (!list.length) {
-    return `<span class="uptime-bars" aria-label="No recent probes">${Array(slots)
-      .fill('<span class="uptime-bar" style="height:5px"></span>')
-      .join("")}</span>`;
-  }
-
-  const maxLatency = Math.max(slaMs || 2000, ...list.map((c) => c.latency_ms || 0), 200);
-  const padded = [...Array(Math.max(0, slots - list.length)).fill(null), ...list];
-  const bars = padded
-    .map((chk) => {
-      if (!chk) {
-        return `<span class="uptime-bar" style="height:5px"></span>`;
-      }
-      const norm = Math.max(0.35, Math.min(1, (chk.latency_ms || 60) / maxLatency));
-      const h = Math.round(7 + norm * 7);
-      const cls = chk.status === "down" ? "is-down" : chk.status === "degraded" ? "is-warn" : "is-ok";
-      const label = `${capitalize(chk.status)} · HTTP ${chk.http_status ?? "ERR"} · ${formatLatency(chk.latency_ms)}`;
-      return `<span class="uptime-bar ${cls}" style="height:${h}px" title="${escapeHtml(label)}"></span>`;
-    })
-    .join("");
-
-  return `<span class="uptime-bars" role="img" aria-label="Recent probe history">${bars}</span>`;
+function renderUptimeBars(checks = []) {
+  const list = checks.slice(-10);
+  const bars = list.map((check) => {
+    const label = `${capitalize(check.status)} · HTTP ${check.http_status ?? "ERR"} · ${formatLatency(check.latency_ms)}`;
+    return `<span class="uptime-bar is-${escapeHtml(check.status)}" title="${escapeHtml(label)}"></span>`;
+  });
+  const missing = '<span class="uptime-bar"></span>'.repeat(10 - list.length);
+  const label = list.map((check) => check.status).join(", ") || "No checks yet";
+  return `<span class="uptime-bars" role="img" aria-label="${escapeHtml(label)}">${missing}${bars.join("")}</span>`;
 }
 
 function renderOverview() {
@@ -303,20 +284,17 @@ function renderOverview() {
   if (ov.resolved_incidents > 0) incParts.push(`${ov.resolved_incidents} resolved`);
   $("kpi-incidents-sub").textContent = incParts.join(" · ");
 
-  $("kpi-monitors").textContent = `${ov.monitors_healthy} / ${ov.monitors_total}`;
+  const passing = state.monitors.filter(m => m.recent_checks.at(-1)?.status === "healthy").length;
+  $("kpi-monitors").textContent = `${passing} / ${state.monitors.length}`;
   if (ov.monitors_total === 0) {
     $("kpi-monitors-sub").textContent = "No targets configured";
-  } else if (ov.monitors_degraded === 0 && ov.monitors_down === 0 && ov.monitors_unknown === 0) {
-    $("kpi-monitors-sub").textContent =
-      ov.active_incidents > 0
-        ? `Probes green · ${ov.active_incidents} active incident${ov.active_incidents === 1 ? "" : "s"}`
-        : "All targets online";
   } else {
-    const monParts = [];
-    if (ov.monitors_degraded > 0) monParts.push(`${ov.monitors_degraded} degraded`);
-    if (ov.monitors_down > 0) monParts.push(`${ov.monitors_down} down`);
-    if (ov.monitors_unknown > 0) monParts.push(`${ov.monitors_unknown} pending`);
-    $("kpi-monitors-sub").textContent = monParts.join(" · ");
+    const pending = state.monitors.filter(m => !m.recent_checks.length).length;
+    const failed = state.monitors.length - pending - passing;
+    const labels = [];
+    if (failed) labels.push(`${failed} failing`);
+    if (pending) labels.push(`${pending} unchecked`);
+    $("kpi-monitors-sub").textContent = labels.join(" · ") || "Latest checks passed";
   }
 
   $("kpi-uptime").textContent = ov.uptime_24h_pct !== null ? `${ov.uptime_24h_pct.toFixed(2)}%` : "—";
@@ -329,46 +307,108 @@ function renderOverview() {
       : `Avg across ${ov.resolved_incidents} resolved incident${ov.resolved_incidents === 1 ? "" : "s"}`;
 }
 
+function selectedService() {
+  return state.monitors.find((m) => m.id === state.selectedMonitorId);
+}
+
 function renderMonitors() {
   const container = $("monitors-list");
+  $("check-all-btn").hidden = !state.monitors.length;
   if (!state.monitors.length) {
-    container.innerHTML = `<li class="empty-state">No monitors configured. Click "Add monitor" to watch an endpoint.</li>`;
+    container.innerHTML = '<li class="empty-state">No services yet</li>';
     return;
   }
+  container.innerHTML = state.monitors.map((m) => {
+    const busy = m.checking || state.busyMonitorIds.has(m.id);
+    const latency = m.last_latency_ms == null ? "—" : formatLatency(m.last_latency_ms);
+    return `<li class="monitor-row">
+      <button class="monitor-target" type="button" data-monitor-id="${escapeHtml(m.id)}"
+        aria-pressed="${state.selectedMonitorId === m.id}" title="${escapeHtml(m.url)}">
+        <span class="monitor-name">${escapeHtml(m.name)}</span>
+        ${renderUptimeBars(m.recent_checks)}
+        <span class="monitor-latency">${escapeHtml(latency)}</span>
+        ${monitorStatusPill(m.recent_checks.at(-1)?.status || m.last_status)}
+        <span class="monitor-host">${escapeHtml(m.schedule?.active ? nextLabel(m) : m.schedule ? "Paused" : "Manual")}</span>
+      </button>
+      <button type="button" class="b3-btn b3-btn-raised" data-size="xs" data-action="check"
+        data-id="${escapeHtml(m.id)}" aria-label="Check ${escapeHtml(m.name)}" ${busy ? "disabled" : ""}>
+        ${busy ? "Checking…" : "Check"}
+      </button>
+    </li>`;
+  }).join("");
+}
 
-  container.innerHTML = state.monitors
-    .map((m) => {
-      const busy = state.busyMonitorIds.has(m.id);
-      const isEdgeCached = m.last_latency_ms !== null && Math.round(m.last_latency_ms) < 10;
-      const latencyText = formatLatency(m.last_latency_ms);
-      const latencyTitle = isEdgeCached ? ' title="Edge-cached response (< 10 ms)"' : "";
-      const uptimeText = m.uptime_24h_pct !== null ? `${m.uptime_24h_pct}%` : "—";
-      const checkedRel = m.last_checked_at ? formatRelTime(m.last_checked_at) : "never";
+// The example never enters the service list, check history, or uptime statistics.
+const sampleChecks = [211, 243, 410, 805, 3250, 3420, 2970, 614, 310, 215].map((latency_ms, i) => ({
+  latency_ms, http_status: latency_ms > 2500 ? 502 : 200,
+  status: latency_ms > 2500 ? "down" : "healthy",
+  label: `10:${String(30 + i).padStart(2, "0")}`,
+}));
 
-      return `<li class="monitor-row" tabindex="0" role="button" data-monitor-id="${escapeHtml(m.id)}" title="Inspect or triage ${escapeHtml(m.name)}">
-        <div class="monitor-top">
-          <div class="monitor-identity">
-            <div class="monitor-name">${escapeHtml(m.name)}</div>
-            <div class="monitor-url" title="${escapeHtml(m.url)}">${escapeHtml(m.url)}</div>
-          </div>
-          ${monitorStatusPill(m.last_status)}
-        </div>
-        <div class="monitor-bottom">
-          <div class="monitor-telemetry">
-            <span class="monitor-latency"${latencyTitle}>${escapeHtml(latencyText)}</span>
-            <span>${escapeHtml(uptimeText)}</span>
-            ${renderUptimeBars(m.recent_checks, m.sla_ms)}
-            <span title="Last checked ${escapeHtml(checkedRel)}">${escapeHtml(checkedRel)}</span>
-          </div>
-          <div class="monitor-row-actions">
-            <button type="button" class="b3-btn b3-btn-raised" data-size="xs" data-action="check" data-id="${escapeHtml(m.id)}" ${busy ? "disabled" : ""}>
-              ${busy ? "Checking…" : "Check"}
-            </button>
-          </div>
-        </div>
-      </li>`;
-    })
-    .join("");
+function renderCheckEvidence() {
+  const m = selectedService();
+  const history = m?.recent_checks || [];
+  const last = history.at(-1);
+  const checks = last ? history.slice(-10) : sampleChecks;
+  const limit = last ? m.sla_ms : 2500;
+  const peak = Math.max(1, limit, ...checks.map(c => c.latency_ms)) * 1.2;
+  const uptime = m?.uptime_24h_pct == null ? "" : `${m.uptime_24h_pct}% healthy · 24h`;
+  const time = c => c.label || clockTime(c.checked_at);
+  const response = c => c.http_status ? `HTTP ${c.http_status}` : "No response";
+  const describe = c => `${time(c)} · ${response(c)} · ${formatLatency(c.latency_ms)}`;
+  const demo = state.overview?.mode === "demo";
+  const card = $("check-evidence");
+  const showHistory = card.querySelector("details[open]")?.dataset.service === m?.id;
+  card.innerHTML = `
+    ${m ? `<div class="service-head"><h2>${escapeHtml(m.name)}</h2>${monitorStatusPill(last?.status || m.last_status)}</div>
+      <p class="service-url">${escapeHtml(m.url)}</p>` : `<div class="service-head"><h2>Watch my service</h2></div>
+      <p class="service-url">Check a public URL once or on a schedule.</p>`}
+    <div class="check-heading"><strong>${last ? "Response time" : "Example · Outage and recovery"}</strong>
+      <span>${last ? escapeHtml(uptime) : "Simulated"}</span></div>
+    <div class="probe-plot" style="--limit:${100 * limit / peak}%">
+      <div class="limit-rule"><span>${escapeHtml(formatLatency(limit))} limit</span></div>
+      ${checks.map((c, i) => `<button type="button" class="probe is-${escapeHtml(c.status)}" data-check="${i}"
+        aria-pressed="false" aria-label="${escapeHtml(describe(c))}">
+        <span style="height:${100 * c.latency_ms / peak}%"></span></button>`).join("")}
+    </div>
+    <div class="probe-labels"><span>${escapeHtml(time(checks[0]))}</span>
+      ${checks.length > 1 ? `<span>${escapeHtml(time(checks.at(-1)))}</span>` : ""}</div>
+    <div class="probe-readout"><strong></strong><span></span></div>
+    ${last ? `<details class="check-list" data-service="${escapeHtml(m.id)}" ${showHistory ? "open" : ""}>
+      <summary>Recent checks · Expected HTTP ${escapeHtml(m.expected_status)}</summary>
+      <ol class="check-history">${checks.slice().reverse().map(check => `<li>
+        <time title="${escapeHtml(check.checked_at)}">${escapeHtml(formatRelTime(check.checked_at))}</time>
+        <span>${escapeHtml(response(check))}</span>
+        <span class="check-track"><i class="is-${escapeHtml(check.status)}" style="width:${100 * check.latency_ms / peak}%"></i></span>
+        <span>${escapeHtml(formatLatency(check.latency_ms))}</span>
+      </li>`).join("")}</ol>
+    </details>` : ""}
+    ${!last && m ? `<button type="button" id="check-first" class="b3-btn b3-btn-raised" data-size="sm">Check ${escapeHtml(m.name)}</button>` : ""}
+    `;
+  $("preview-recovery").hidden = Boolean(last) || !demo;
+  const buttons = [...card.querySelectorAll(".probe")];
+  const inspect = index => {
+    const c = checks[index];
+    buttons.forEach((btn, i) => btn.setAttribute("aria-pressed", String(i === index)));
+    const readout = card.querySelector(".probe-readout");
+    readout.querySelector("strong").textContent = describe(c);
+    readout.querySelector("span").textContent = c.error_summary || capitalize(c.status);
+    readout.dataset.status = c.status;
+  };
+  buttons.forEach((button, i) => {
+    button.addEventListener("focus", () => inspect(i));
+    button.addEventListener("click", () => inspect(i));
+    button.addEventListener("pointerenter", e => { if (e.pointerType === "mouse") inspect(i); });
+  });
+  inspect(last ? checks.length - 1 : 5);
+  $("check-first")?.addEventListener("click", async e => {
+    e.currentTarget.disabled = true;
+    await checkMonitorById(m.id);
+    if ($("check-first")) $("check-first").disabled = false;
+  });
+
+  $("empty-monitor-btn").hidden = Boolean(last);
+  $("empty-triage-btn").hidden = !last;
 }
 
 function renderIncidentsList() {
@@ -891,8 +931,10 @@ function renderTimelineTab(inc) {
 }
 
 function renderActiveWarRoom() {
+  renderWatchPanel();
   const inc = state.activeIncident;
   if (!inc) {
+    renderCheckEvidence();
     $("warroom-empty").hidden = false;
     $("warroom-active").hidden = true;
     return;
@@ -1089,9 +1131,13 @@ function connectIncidentStream(incidentId) {
 
 async function selectIncident(id) {
   state.selectedIncidentId = id;
+  const match = state.incidents.find((inc) => inc.id === id);
+  state.selectedMonitorId = match?.monitor_id || state.monitors.find((m) => m.url === match?.url)?.id || null;
+  renderMonitors();
   renderIncidentsList();
   try {
     const res = await apiJson(`./api/incidents/${encodeURIComponent(id)}`);
+    if (state.selectedIncidentId !== id) return;
     state.activeIncident = res.incident;
     renderActiveWarRoom();
     if (res.incident.triage_state === "running") {
@@ -1111,8 +1157,11 @@ async function refreshDashboard(selectId = null) {
       apiJson("./api/monitors"),
       apiJson("./api/incidents"),
     ]);
+    $("retry-panel").hidden = true;
+    document.querySelector(".workspace").hidden = false;
     state.overview = overview;
     state.monitors = monitorsRes.monitors || [];
+    state.interval = monitorsRes.interval_seconds || 0;
     state.incidents = incidentsRes.incidents || [];
 
     renderOverview();
@@ -1125,17 +1174,24 @@ async function refreshDashboard(selectId = null) {
       selectId ||
       (state.selectedIncidentId && state.incidents.some((i) => i.id === state.selectedIncidentId)
         ? state.selectedIncidentId
-        : latestRich?.id || null);
+        : selectedService() ? null : latestRich?.id || null);
 
     if (targetId) {
       await selectIncident(targetId);
     } else {
       state.selectedIncidentId = null;
       state.activeIncident = null;
+      if (!selectedService()) {
+        const service = ["down", "degraded", "unknown", "healthy"].map((status) =>
+          state.monitors.find((m) => m.last_status === status)).find(Boolean);
+        state.selectedMonitorId = service?.id || null;
+        renderMonitors();
+      }
       renderActiveWarRoom();
     }
   } catch (err) {
-    showToast(err.message, "error");
+    $("retry-panel").hidden = false;
+    document.querySelector(".workspace").hidden = !state.overview;
   }
 }
 
@@ -1204,19 +1260,25 @@ function openTriageDialog(prefillUrl = "") {
   $("triage-dialog").showModal();
 }
 
-function openMonitorTarget(monitorId) {
+function openMonitorTarget(monitorId, showHistory = false) {
   const mon = state.monitors.find((m) => m.id === monitorId);
   if (!mon) return;
-  const host = extractHost(mon.url);
-  const matching =
-    state.incidents.find(
-      (inc) => inc.status !== "resolved" && (inc.monitor_id === mon.id || extractHost(inc.url) === host),
-    ) ||
-    state.incidents.find((inc) => inc.monitor_id === mon.id || extractHost(inc.url) === host);
-  if (matching) {
-    void selectIncident(matching.id);
+  const active = state.incidents.find((inc) =>
+    inc.status !== "resolved" && (inc.monitor_id === mon.id || inc.url === mon.url));
+  if (active && !showHistory) {
+    state.activeTab = "evidence";
+    void selectIncident(active.id);
   } else {
-    openTriageDialog(mon.url);
+    disconnectSse();
+    state.selectedMonitorId = mon.id;
+    state.selectedIncidentId = null;
+    state.activeIncident = null;
+    renderMonitors();
+    renderIncidentsList();
+    renderActiveWarRoom();
+  }
+  if (window.matchMedia("(max-width: 980px)").matches) {
+    document.querySelector(".warroom-col").scrollIntoView({ block: "start" });
   }
 }
 
@@ -1238,11 +1300,128 @@ function wireTablistKeyboard(container) {
   });
 }
 
+function cadence() {
+  const seconds = state.interval;
+  if (seconds % 3600 === 0) return `${seconds / 3600} hr`;
+  if (seconds % 60 === 0) return `${seconds / 60} min`;
+  return `${seconds} sec`;
+}
+
+function clockTime(iso) {
+  return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+function nextLabel(m) {
+  if (m.checking) return "Checking…";
+  if (!m.schedule?.active) return m.schedule ? "Paused" : "Manual";
+  const due = m.schedule.next_check_at;
+  if (Date.now() - Date.parse(due) > 5000) return "Check overdue";
+  const date = new Date(due);
+  const day = date.toDateString() === new Date().toDateString() ? "" : date.toLocaleDateString([], { weekday: "short" }) + " ";
+  return `Next ${day}${clockTime(due)}`;
+}
+
+function renderWatchPanel() {
+  const panel = $("watch-panel");
+  const m = selectedService();
+  panel.hidden = !m;
+  if (!m) return;
+  const last = m.recent_checks.at(-1);
+  const incident = state.incidents.find(i => i.status !== "resolved" && i.monitor_id === m.id);
+  const recovered = incident && last?.status === "healthy" && last.checked_at >= incident.first_seen_at;
+  const next = m.schedule?.active ? `Every ${cadence()} · ${nextLabel(m)}`
+    : m.schedule ? "Schedule inactive" : "Manual checks";
+  const manage = m.schedule ? "Stop watching" : state.interval ? "Schedule" : "";
+  const mode = state.overview?.mode === "demo" ? "Simulated · " : "";
+  panel.innerHTML = `
+    <div class="watch-row">
+      <div>
+        <strong>${mode}${escapeHtml(next)}</strong>
+        <p>${last ? `Last check ${escapeHtml(clockTime(last.checked_at))} · HTTP ${last.http_status || "error"} · ${escapeHtml(formatLatency(last.latency_ms))}` : "No response recorded"}</p>
+      </div>
+      <div class="watch-actions">
+        ${state.activeIncident ? '<button type="button" class="b3-btn b3-btn-raised" data-size="sm" data-history>Checks</button>' : ""}
+        ${manage ? `<button type="button" class="b3-btn b3-btn-raised" data-size="sm" data-manage>${manage}</button>` : ""}
+      </div>
+    </div>
+    ${m.schedule?.last_error ? `<p class="check-error" role="status">${escapeHtml(m.schedule.last_error)}</p>` : ""}
+    ${recovered ? `<p class="recovery-note">${ICONS.circleCheck} Healthy response after the incident. Confirm stability before resolving.</p>` : ""}
+    ${incident && !state.activeIncident ? '<button class="b3-btn b3-btn-quiet" type="button" data-size="sm" data-incident>View active incident</button>' : ""}`;
+  panel.querySelector("[data-manage]")?.addEventListener("click", () => openWatchDialog(m));
+  panel.querySelector("[data-history]")?.addEventListener("click", () => openMonitorTarget(m.id, true));
+  panel.querySelector("[data-incident]")?.addEventListener("click", () => selectIncident(incident.id));
+}
+
+function syncWatchDialog() {
+  const form = $("add-monitor-form");
+  const demo = state.overview?.mode === "demo";
+  const editing = Boolean(form.dataset.id);
+  const stop = form.dataset.action === "stop";
+  const repeat = editing || $("watch-repeat").checked;
+  const needsToken = !demo && repeat;
+  $("watch-auth").hidden = !needsToken;
+  $("watch-token").required = needsToken;
+  if (!needsToken) $("watch-token").value = "";
+  $("watch-choice").hidden = editing || !state.interval;
+  $("watch-frequency").textContent = `Repeat every ${cadence()}`;
+  const submit = form.querySelector('[type="submit"]');
+  submit.textContent = stop ? "Stop watching" : repeat ? "Start watching" : "Check once";
+  let note = demo ? "Simulated responses only. No requests leave the demo." : "Use a public URL without secrets. Checks use B3IQ credits.";
+  if (stop) note = "Future checks will stop. Check history stays available.";
+  else if (repeat) note += ` First check now, then every ${cadence()} until stopped.`;
+  else if (!state.interval) note += demo
+    ? " Repeat checks are disabled."
+    : " To schedule checks, configure MONITOR_TOKEN and AUTO_POLL_INTERVAL_S on the service.";
+  if (demo && !editing && form.elements.url.value === "https://recovery.example/health") {
+    note = repeat
+      ? `Simulated HTTP 502 now, then HTTP 200. Repeats every ${cadence()} until stopped.`
+      : "Simulated HTTP 502 now. Check again for HTTP 200.";
+  }
+  $("watch-note").textContent = note;
+}
+
+function openWatchDialog(m = null) {
+  const form = $("add-monitor-form");
+  form.reset();
+  form.dataset.id = m?.id || "";
+  form.dataset.action = m?.schedule ? "stop" : "start";
+  $("watch-create").hidden = Boolean(m);
+  $("watch-target").hidden = !m;
+  $("watch-target").textContent = m?.url || "";
+  $("watch-options").open = false;
+  $("watch-error").hidden = true;
+  $("try-recovery").hidden = state.overview?.mode !== "demo";
+  $("add-monitor-title").textContent = m?.schedule ? "Stop watching?" : m ? "Schedule checks" : "Watch my service";
+  for (const input of $("watch-create").querySelectorAll("input")) input.disabled = Boolean(m);
+  syncWatchDialog();
+  $("add-monitor-dialog").showModal();
+}
+
 function wireEvents() {
-  $("open-monitor-btn").addEventListener("click", () => $("add-monitor-dialog").showModal());
-  $("empty-monitor-btn").addEventListener("click", () => $("add-monitor-dialog").showModal());
+  $("preview-recovery").addEventListener("click", () => {
+    openWatchDialog();
+    $("try-recovery").click();
+  });
+  $("watch-repeat").addEventListener("change", syncWatchDialog);
+  $("add-monitor-form").elements.url.addEventListener("input", syncWatchDialog);
+  $("try-recovery").addEventListener("click", () => {
+    const form = $("add-monitor-form");
+    form.reset();
+    form.elements.url.value = "https://recovery.example/health";
+    form.elements.namedItem("name").value = "Checkout";
+    $("watch-repeat").checked = Boolean(state.interval);
+    syncWatchDialog();
+  });
+  $("add-monitor-dialog").addEventListener("close", () => { $("watch-token").value = ""; });
+  $("open-monitor-btn").addEventListener("click", () => openWatchDialog());
+  $("empty-monitor-btn").addEventListener("click", () => openWatchDialog());
   $("open-triage-btn").addEventListener("click", () => openTriageDialog());
-  $("empty-triage-btn").addEventListener("click", () => openTriageDialog());
+  $("empty-triage-btn").addEventListener("click", () => openTriageDialog(selectedService()?.url));
+  $("retry-btn").addEventListener("click", async (event) => {
+    event.target.disabled = true;
+    await refreshDashboard();
+    event.target.disabled = false;
+  });
 
   $("check-all-btn").addEventListener("click", async () => {
     const btn = $("check-all-btn");
@@ -1281,26 +1460,42 @@ function wireEvents() {
     const form = e.currentTarget;
     const submitBtn = form.querySelector('button[type="submit"]');
     const fd = new FormData(form);
-    if (submitBtn) submitBtn.disabled = true;
+    const id = form.dataset.id;
+    const repeat = id ? form.dataset.action === "start" : $("watch-repeat").checked;
+    const token = $("watch-token").value.trim();
+    submitBtn.disabled = true;
+    $("watch-error").hidden = true;
+    const label = submitBtn.textContent;
+    submitBtn.textContent = id && !repeat ? "Stopping…" : "Checking…";
     try {
-      await apiJson("./api/monitors", {
+      const path = id ? `./api/monitors/${encodeURIComponent(id)}/schedule` : "./api/monitors";
+      const { monitor } = await apiJson(path, {
         method: "POST",
-        body: JSON.stringify({
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: JSON.stringify(id ? { enabled: repeat } : {
           name: String(fd.get("name") || ""),
           url: String(fd.get("url") || ""),
           expected_status: Number(fd.get("expected_status") || 200),
           sla_ms: Number(fd.get("sla_ms") || 2500),
           expected_text: String(fd.get("expected_text") || "") || undefined,
+          watch: repeat,
         }),
       });
-      form.reset();
       $("add-monitor-dialog").close();
-      showToast("Monitor added", "ok");
+      disconnectSse();
+      state.selectedMonitorId = monitor.id;
+      state.activeIncident = null;
+      state.selectedIncidentId = null;
       await refreshDashboard();
+      if (!id && !repeat) await checkMonitorById(monitor.id);
+      openMonitorTarget(monitor.id, true);
     } catch (err) {
-      showToast(err.message, "error");
+      $("watch-error").textContent = err.message;
+      $("watch-error").hidden = false;
     } finally {
-      if (submitBtn) submitBtn.disabled = false;
+      submitBtn.disabled = false;
+      submitBtn.textContent = label;
+      $("watch-token").value = "";
     }
   });
 
@@ -1335,20 +1530,13 @@ function wireEvents() {
     }
   });
 
-  $("monitors-list").addEventListener("keydown", (e) => {
-    if (e.key !== "Enter" && e.key !== " ") return;
-    if (e.target.closest("button")) return;
-    const row = e.target.closest("[data-monitor-id]");
-    if (row) {
-      e.preventDefault();
-      openMonitorTarget(row.dataset.monitorId);
-    }
-  });
-
   $("incidents-list").addEventListener("click", (e) => {
     const row = e.target.closest("[data-select-incident]");
     if (!row) return;
     void selectIncident(row.dataset.selectIncident);
+    if (matchMedia("(max-width:980px)").matches) {
+      document.querySelector(".warroom-col").scrollIntoView({ block: "start" });
+    }
   });
 
   for (const btn of document.querySelectorAll("[data-filter]")) {
@@ -1518,7 +1706,7 @@ function wireEvents() {
       $("incident-search").focus();
     } else if (e.key === "n") {
       e.preventDefault();
-      $("add-monitor-dialog").showModal();
+      openWatchDialog();
     } else if (e.key === "t") {
       e.preventDefault();
       openTriageDialog();
@@ -1533,3 +1721,27 @@ initThemeToggle();
 initDialogFallbacks();
 wireEvents();
 void refreshDashboard();
+
+// Refresh saved evidence only. Never launch a check from the browser timer.
+let refreshingSchedule = false;
+setInterval(async () => {
+  if (document.hidden || refreshingSchedule || state.sse || state.busyMonitorIds.size) return;
+  if (!state.monitors.some(m => m.schedule?.active || m.checking)) return;
+  if (document.querySelector("dialog[open], details.b3-menu[open], input:focus, textarea:focus")) return;
+  refreshingSchedule = true;
+  try {
+    const current = state.monitors;
+    const result = await apiJson("./api/monitors");
+    if (current !== state.monitors) return;
+    const signature = monitors => JSON.stringify(monitors.map(m => [m.id, m.last_checked_at, m.checking, m.schedule]));
+    if (signature(current) !== signature(result.monitors)) await refreshDashboard();
+    else if (current.some(m => nextLabel(m) === "Check overdue")) {
+      renderWatchPanel();
+      renderMonitors();
+    }
+  } catch {
+    $("retry-panel").hidden = false;
+  } finally {
+    refreshingSchedule = false;
+  }
+}, 5000);
