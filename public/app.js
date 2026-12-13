@@ -155,7 +155,12 @@ function isRedundantSummary(rootCause, summary) {
 
 function showToast(message, tone = "info") {
   const region = $("toast-region");
+  // Keep repeat checks from covering the chart with identical messages.
+  for (const item of region.children) {
+    if (item.textContent === message && item.dataset.tone === tone) return;
+  }
   const el = document.createElement("div");
+  el.dataset.tone = tone;
   el.className = B3UI.cn("toast", tone === "error" && "toast-error", tone === "ok" && "toast-ok");
   el.textContent = message;
   region.appendChild(el);
@@ -283,12 +288,13 @@ function renderOverview() {
   $("kpi-incidents-sub").textContent = incParts.join(" · ");
 
   const passing = state.monitors.filter(m => m.recent_checks.at(-1)?.status === "healthy").length;
-  $("kpi-monitors").textContent = `${passing} / ${state.monitors.length}`;
+  const pending = state.monitors.filter(m => !m.recent_checks.length).length;
+  const checked = state.monitors.length - pending;
+  $("kpi-monitors").textContent = checked ? `${passing} / ${checked}` : "—";
   if (ov.monitors_total === 0) {
     $("kpi-monitors-sub").textContent = "No targets configured";
   } else {
-    const pending = state.monitors.filter(m => !m.recent_checks.length).length;
-    const failed = state.monitors.length - pending - passing;
+    const failed = checked - passing;
     const labels = [];
     if (failed) labels.push(`${failed} failing`);
     if (pending) labels.push(`${pending} unchecked`);
@@ -1154,13 +1160,16 @@ async function selectIncident(id) {
   }
 }
 
-async function refreshDashboard(selectId = null) {
+async function refreshDashboard(selectId = null, monitorSnapshot = null) {
+  const previous = state.monitors;
   try {
     const [overview, monitorsRes, incidentsRes] = await Promise.all([
       apiJson("./api/overview"),
-      apiJson("./api/monitors"),
+      monitorSnapshot ?? apiJson("./api/monitors"),
       apiJson("./api/incidents"),
     ]);
+    // A manual check or selection can finish while the scheduled refresh is in flight.
+    if (monitorSnapshot && (previous !== state.monitors || state.busyMonitorIds.size)) return;
     $("retry-panel").hidden = true;
     document.querySelector(".workspace").hidden = false;
     state.overview = overview;
@@ -1361,7 +1370,7 @@ function renderWatchPanel() {
       </div>
     </div>
     ${m.schedule?.last_error ? `<p class="check-error" role="status">${escapeHtml(m.schedule.last_error)}</p>` : ""}
-    ${recovered ? `<p class="recovery-note">${ICONS.circleCheck} Healthy response after the incident. Confirm stability before resolving.</p>` : ""}
+    ${recovered ? `<p class="recovery-note">${ICONS.circleCheck} Service responded. Check stability before resolving.</p>` : ""}
     ${incident && !state.activeIncident ? '<button class="b3-btn b3-btn-quiet" type="button" data-size="sm" data-incident>View active incident</button>' : ""}`;
   panel.querySelector("[data-manage]")?.addEventListener("click", () => openWatchDialog(m));
   panel.querySelector("[data-history]")?.addEventListener("click", () => openMonitorTarget(m.id, true));
@@ -1777,7 +1786,7 @@ setInterval(async () => {
     const result = await apiJson("./api/monitors");
     if (current !== state.monitors) return;
     const signature = monitors => JSON.stringify(monitors.map(m => [m.id, m.last_checked_at, m.checking, m.schedule]));
-    if (signature(current) !== signature(result.monitors)) await refreshDashboard();
+    if (signature(current) !== signature(result.monitors)) await refreshDashboard(null, result);
     else if (current.some(m => nextLabel(m) === "Check overdue")) {
       renderWatchPanel();
       renderMonitors();

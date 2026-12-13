@@ -1,6 +1,6 @@
 # Incident War Room
 
-**Checkout just returned HTTP 200. Is the incident over?** Select the failed check to see when the service crossed its latency limit. Compare it with the recovery response before resolving the incident.
+Watch a service, investigate a failed check and verify recovery before closing the incident.
 
 <p align="center">
   <a href="https://b3iq.org/deploy?repo=https://github.com/b3-fun/b3-incident-warroom">
@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <img src="./assets/preview.png" alt="Incident War Room showing a simulated 502 outage and the next healthy checkout response" width="1040" />
+  <a href="https://incident-warroom.b3iq.app"><img src="./assets/preview.png" alt="Simulated checkout recovery with a failed HTTP 502 check and two healthy responses" width="1040" /></a>
 </p>
 
 ## Watch a service
