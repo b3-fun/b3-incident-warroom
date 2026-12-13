@@ -178,6 +178,7 @@ export class WarRoomEngine {
     if (evaluation.status === "degraded" || evaluation.status === "down") {
       const opened = this.store.openOrDeduplicateIncident({
         monitor_id: monitor.id,
+        failedCheck: check,
         url: monitor.url,
         title: `${monitor.name}: ${evaluation.status === "down" ? `HTTP ${scrape.status_code || "ERR"} Outage` : "SLA / Content Degradation"}`,
         symptom: evaluation.reasons.join("; "),

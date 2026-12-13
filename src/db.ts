@@ -676,7 +676,13 @@ export class WarRoomStore {
     severity?: IncidentSeverity;
     triage_state?: TriageState;
     forceNew?: boolean;
+    failedCheck?: CheckRecord;
   }): { incident: IncidentRecord; deduplicated: boolean } {
+    // A probe is persisted just before incident creation. Keep its timestamp
+    // and verdict with the event even after it leaves the recent checks window.
+    const c = input.failedCheck;
+    const evidence = c ? { probe: { id:c.id, monitor_id:c.monitor_id, checked_at:c.checked_at,
+      status:c.status, http_status:c.http_status, latency_ms:c.latency_ms, error_summary:c.error_summary } } : {};
     const cleanUrl = normalizeTargetUrl(input.url);
     const fingerprint = buildIncidentFingerprint(cleanUrl);
     const now = new Date().toISOString();
@@ -723,7 +729,7 @@ export class WarRoomStore {
           kind: "warning",
           title: `Recurrence #${updated.occurrence_count} deduplicated into active incident`,
           detail: input.symptom?.trim() || `Repeated failure signal on ${fingerprint}`,
-          data: { occurrence_count: updated.occurrence_count, fingerprint },
+          data: { occurrence_count: updated.occurrence_count, fingerprint, ...evidence },
         });
         return { incident: updated, deduplicated: true };
       }
@@ -765,7 +771,7 @@ export class WarRoomStore {
       kind: "status",
       title: `Incident opened (${severity})`,
       detail: symptom,
-      data: { url: cleanUrl, fingerprint, severity },
+      data: { url: cleanUrl, fingerprint, severity, ...evidence },
     });
     return { incident: created, deduplicated: false };
   }

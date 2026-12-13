@@ -1156,3 +1156,51 @@ dialog.modal-dialog::backdrop {
 :is(.monitor-target, .incident-row, .probe):active:not(:disabled), details.drawer summary:active {
   background-color: var(--app-nav-selected);
 }
+
+/* Review the incident before the dashboard rollup. */
+.kpi-strip { order:2 }
+.warroom-active .inc-title { font-size:22px; letter-spacing:-.035em; line-height:1.25 }
+#probe-detail strong { font-size:15px }
+#recovery-review { padding:16px 18px; border-bottom:1px solid var(--app-sborder) }
+.probe-title,.resolution-actions,#close-review { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+.probe-title { justify-content:space-between; gap:10px; margin-bottom:12px }
+.incident-probes { display:grid; grid-template-columns:minmax(0,1.55fr) minmax(220px,1fr); gap:18px; margin:0 0 16px }
+.probe-caption { color:var(--app-stext); font-size:12px; padding:4px 10px }
+.probe-sequence { max-height:226px; overflow:auto; padding:2px }
+.step-probe { display:grid; width:100%; grid-template-columns:auto 22px minmax(0,1fr) auto;
+  align-items:center; gap:12px; min-height:57px; padding:9px; font:500 13px var(--b3-font-sans);
+  border:1px solid transparent; border-radius:8px; color:var(--app-ptext); background:none; cursor:pointer; text-align:left }
+.step-probe time,.step-probe > span { font:12px var(--b3-font-mono); color:var(--app-stext) }
+.step-probe i { position:relative; display:grid; place-items:center; width:20px; height:20px; border-radius:50%; color:var(--ok-ink); border:1px solid; font:600 13px var(--b3-font-sans) }
+.step-probe:not(:last-child) i:after { content:""; position:absolute; top:100%; left:50%; height:38px; border-left:1px solid var(--app-sborder) }
+.step-probe.bad i { color:var(--hp4-danger) }
+.step-probe:hover { background:var(--app-hover) }
+.step-probe:active { transform:scale(.99) }
+.step-probe[aria-pressed=true] { background:var(--hp4-accent-soft); border-color:var(--hp4-accent) }
+#probe-detail { font-size:13px; padding:14px; border-radius:9px; box-shadow:var(--ov-panel-ring); line-height:1.5; min-width:0 }
+#probe-detail > div { display:flex; gap:8px; justify-content:space-between; font-size:12px; padding:6px 0; border-bottom:1px solid var(--app-sborder) }
+#probe-detail b { font-weight:600; text-align:right }
+#probe-detail code { display:block; padding-block:6px; font-size:12px; overflow-wrap:anywhere }
+#probe-detail p { margin:8px 0 0; color:var(--app-stext); overflow-wrap:anywhere }
+#inspect-triage { margin-top:10px }
+#close-review { align-items:flex-end; justify-content:space-between; gap:12px }
+#resolution-field, #closure-record { font-size:13px; font-weight:600; flex:1 1 240px; overflow-wrap:anywhere }
+#resolution-note { display:block; width:100%; min-height:60px; max-height:200px; line-height:1.4; margin-top:6px; font-weight:400; resize:vertical }
+#handoff { text-decoration:none }
+#recovery-evidence:not(:empty) + #close-review { padding-top:16px; border-top:1px solid var(--app-sborder) }
+@media(max-width:1200px) {
+  .incident-probes { grid-template-columns:minmax(0,1fr); gap:10px }
+  .step-probe { min-height:44px }
+  .step-probe:not(:last-child) i:after { height:25px }
+}
+@media(max-width:980px) {
+  .warroom-col { grid-row:1 }
+  .rail-col { grid-row:2 }
+}
+@media(max-width:580px) {
+ #recovery-review { padding:12px }
+ .step-probe { gap:7px; padding:7px 4px }
+ .step-probe strong span { display:block; font-size:12px; color:var(--app-stext) }
+ #resolution-note { font-size:16px }
+ #probe-detail { padding:10px 12px }
+}

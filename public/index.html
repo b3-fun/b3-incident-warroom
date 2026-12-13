@@ -82,7 +82,7 @@
         <div class="kpi-sub tabular-nums" id="kpi-monitors-sub">Loading targets…</div>
       </div>
       <div class="kpi-cell">
-        <div class="b3-label">Healthy checks · 24h</div>
+        <div class="b3-label">Checks · 24h</div>
         <div class="b3-kpi" id="kpi-uptime">—</div>
         <div class="kpi-sub tabular-nums" id="kpi-uptime-sub">0 probes in last 24h</div>
       </div>
@@ -169,13 +169,7 @@
             </div>
 
             <div class="inc-actions">
-              <button type="button" id="btn-resolve" class="b3-btn b3-btn-raised" data-size="sm">
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <circle cx="8" cy="8" r="6"/>
-                  <path d="m5.6 8.1 1.6 1.6 3.3-3.4"/>
-                </svg>
-                <span id="btn-resolve-label">Resolve</span>
-              </button>
+
               <details id="inc-actions-menu" class="b3-menu">
                 <summary class="b3-btn b3-btn-raised" data-size="sm" aria-haspopup="menu">
                   <span>Actions</span>
@@ -215,6 +209,19 @@
             </div>
           </div>
 
+          <section id="recovery-review" aria-label="Recovery review">
+            <div id="recovery-evidence"></div>
+            <div id="close-review">
+              <label id="resolution-field" for="resolution-note">Resolution note
+                <b3-textarea rows="2" id="resolution-note" maxlength="1200" placeholder="What changed? What did you verify?"></b3-textarea>
+              </label>
+              <div id="closure-record" hidden></div>
+              <div class="resolution-actions">
+                <a id="handoff" class="b3-btn b3-btn-raised" download>Postmortem ↓</a>
+                <button type="button" id="btn-resolve" class="b3-btn b3-btn-brand"><span id="btn-resolve-label">Resolve</span></button>
+              </div>
+            </div>
+          </section>
           <div class="warroom-body">
             <!-- Row 2: Matched 32px Tabs + 32px Severity Select -->
             <div class="detail-tabs-bar">

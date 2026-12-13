@@ -1001,6 +1001,17 @@ describe("per-service opt-in watches", () => {
       assert.equal(incident.status, "open");
       const events = engine.store.getIncidentDetail(incident.id)!.events;
       assert.equal(events.filter(e => e.title.includes("Recovery signal observed")).length, 1);
+      const probe = events.find(e => e.stage === "incident")?.data?.probe;
+      assert.equal((probe as {http_status:number}).http_status,502);
+      assert.ok(!JSON.stringify(probe).includes("raw_excerpt"));
+      const recoveredApp = createApp(engine);
+      const url = "/api/incidents/" + incident.id;
+      const note = "Confirmed checkout after two healthy checks";
+      assert.equal((await recoveredApp.request(url, {...post({action:"resolve",note}),method:"PATCH"})).status,200);
+      const closed = engine.store.getIncidentDetail(incident.id)!;
+      assert.equal(closed.status,"resolved");
+      assert.equal(closed.events.at(-1)?.detail,note);
+      assert.match(await (await recoveredApp.request(url+"/postmortem.md")).text(), /Confirmed checkout after two healthy checks/);
       engine.store.pause(id);
       await engine.pollDue(new Date(due + 240_000));
       assert.equal(engine.listServices()[0].recent_checks.length, 3);

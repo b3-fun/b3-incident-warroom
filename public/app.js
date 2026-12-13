@@ -301,8 +301,9 @@ function renderOverview() {
     $("kpi-monitors-sub").textContent = labels.join(" · ") || "Latest checks passed";
   }
 
-  $("kpi-uptime").textContent = ov.uptime_24h_pct !== null ? `${ov.uptime_24h_pct.toFixed(2)}%` : "—";
-  $("kpi-uptime-sub").textContent = `${ov.checks_24h} probe${ov.checks_24h === 1 ? "" : "s"} in last 24h`;
+  $("kpi-uptime").textContent = String(ov.checks_24h);
+  $("kpi-uptime-sub").textContent = ov.uptime_24h_pct === null ? "No checks yet"
+    : ov.checks_24h < 10 ? `${Math.round(ov.uptime_24h_pct * ov.checks_24h / 100)} healthy` : `${ov.uptime_24h_pct.toFixed(2)}% healthy`;
 
   $("kpi-mttr").textContent = formatDuration(ov.mttr_seconds);
   $("kpi-mttr-sub").textContent =
@@ -936,6 +937,85 @@ function renderTimelineTab(inc) {
   });
 }
 
+function renderRecovery(inc) {
+  const closed = inc.status === "resolved";
+  const input = $("resolution-note");
+  if (input.dataset.incident !== inc.id) {
+    input.dataset.incident = inc.id;
+    input.value = "";
+  }
+  $("btn-resolve-label").textContent = closed ? "Reopen" : "Resolve incident";
+  $("resolution-field").hidden = closed;
+  $("closure-record").hidden = !closed;
+  const event = inc.events?.findLast(e => e.stage === "lifecycle" && e.data?.status === "resolved");
+  $("closure-record").textContent = closed ? [event?.title || "Resolved",event?.detail].filter(Boolean).join(" · ") : "";
+  $("handoff").href = `./api/incidents/${encodeURIComponent(inc.id)}/postmortem.md`;
+  const panel = $("recovery-evidence");
+  const monitor = selectedService();
+  panel.replaceChildren();
+  if (!monitor || monitor.id !== inc.monitor_id) return;
+  const failures = (inc.events || []).map(e => e.data?.probe).filter(c => c?.monitor_id === monitor.id);
+  const from = failures[0]?.checked_at || inc.first_seen_at;
+  const recent = monitor.recent_checks.filter(c => c.checked_at >= from && (!closed || c.checked_at <= inc.resolved_at));
+  const byId = new Map([...failures.slice(-1), ...recent].map(c => [c.id,c]));
+  const checks = [...byId.values()].sort((a,b) => a.checked_at.localeCompare(b.checked_at));
+  if (!checks.length) return;
+  const lastFail = checks.findLastIndex(c => c.status !== "healthy");
+  const recovered = checks.at(-1).status === "healthy" && checks.at(-1).checked_at >= inc.last_seen_at;
+  const headline = closed ? "Resolved" : recovered ? "Recovered · Awaiting review" : "Recovery unconfirmed";
+  const tone = closed ? "live" : recovered ? "warning" : "error";
+  const response = c => c.http_status ? "HTTP " + Number(c.http_status) : "No response";
+  const time = c => new Date(c.checked_at).toISOString().slice(11,23);
+  const label = (c,i) => c.status !== "healthy" ? escapeHtml(capitalize(c.status))
+    : i > 0 && checks[i-1].status !== "healthy" ? "Recovered" : "Healthy";
+  panel.innerHTML = `
+    <div class="probe-title">
+      <span class="b3-pill" data-tone="${tone}">${headline}</span>
+      <button class="b3-btn b3-btn-raised" data-size="sm" id="recheck" type="button">Check again</button>
+    </div>
+    <div class="incident-probes">
+      <div>
+        <div class="probe-caption">Recent checks · UTC</div>
+        <div class="probe-sequence">${checks.map((c,i) => `
+          <button class="${B3UI.cn("step-probe",c.status !== "healthy" && "bad")}" type="button" data-probe="${escapeHtml(c.id)}" aria-controls="probe-detail">
+            <time title="${escapeHtml(c.checked_at)}">${time(c)}</time>
+            <i aria-hidden="true">${c.status === "healthy" ? "✓" : "!"}</i>
+            <strong>${response(c)} <span>${label(c,i)}</span></strong>
+            <span>${escapeHtml(formatLatency(c.latency_ms))}</span>
+          </button>`).join("")}
+        </div>
+      </div>
+      <section id="probe-detail" aria-live="polite"></section>
+    </div>`;
+  const buttons = [...panel.querySelectorAll("[data-probe]")];
+  const inspect = (index) => {
+    const c = checks[index];
+    panel.dataset.selected = c.id;
+    buttons.forEach((btn,i) => btn.setAttribute("aria-pressed",String(i === index)));
+    $("probe-detail").innerHTML = `
+      <strong>${c.status === "healthy" ? "Passing check" : "Failed check"}</strong>
+      <code>${escapeHtml(monitor.url)}</code>
+      <div>Expected <b>HTTP ${monitor.expected_status} · ${escapeHtml(formatLatency(monitor.sla_ms))} limit</b></div>
+      <div>Received <b>${response(c)} · ${escapeHtml(formatLatency(c.latency_ms))}</b></div>
+      ${c.error_summary ? `<p>${escapeHtml(c.error_summary)}</p>` : ""}
+      <button id="inspect-triage" type="button" class="b3-btn b3-btn-raised" data-size="sm">Incident evidence →</button>`;
+    $("inspect-triage").onclick = () => {
+      const tab = document.querySelector('[data-tab="evidence"]');
+      tab.click();
+      tab.scrollIntoView({block:"center"});
+    };
+  };
+  buttons.forEach((button,i) => button.onclick = () => inspect(i));
+  const preserved = checks.findIndex(c => c.id === panel.dataset.selected);
+  inspect(preserved >= 0 ? preserved : Math.max(0,lastFail));
+  $("recheck").onclick = async e => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    await checkMonitorById(monitor.id);
+    btn.disabled = false;
+  };
+}
+
 function renderActiveWarRoom() {
   renderWatchPanel();
   const inc = state.activeIncident;
@@ -980,7 +1060,7 @@ function renderActiveWarRoom() {
   relEl.title = `First seen ${formatRelTime(inc.first_seen_at)} · Last seen ${formatRelTime(inc.last_seen_at)}`;
 
   $("btn-ack").disabled = inc.status !== "open";
-  $("btn-resolve-label").textContent = inc.status === "resolved" ? "Reopen" : "Resolve";
+  renderRecovery(inc);
   $("btn-export-md").href = `./api/incidents/${encodeURIComponent(inc.id)}/postmortem.md`;
   $("sev-select").value = inc.severity;
 
@@ -1225,10 +1305,10 @@ async function checkMonitorById(id, batch = null) {
     result = check.status === "healthy" ? "Service online" : check.status === "down" ? "Service down" : "Service degraded";
     run?.log("Vision", checkSummary(check.http_status, check.latency_ms), { tone });
     if (outcome.incident) {
-      run?.log("Incident", check.status === "healthy" ? "Recovery recorded" : outcome.deduplicated ? "Existing incident updated" : "New incident opened");
+      run?.log("Incident", check.status === "healthy" ? "Healthy check · Incident open" : outcome.deduplicated ? "Existing incident updated" : "New incident opened");
       const msg =
         outcome.check.status === "healthy"
-          ? `${outcome.monitor.name}: Online (recovery logged on active incident)`
+          ? `${outcome.monitor.name}: Healthy · Incident open`
           : outcome.deduplicated
             ? `${outcome.monitor.name}: ${label} (updated active incident)`
             : `${outcome.monitor.name}: ${label} — opened new incident`;
@@ -1353,7 +1433,7 @@ function renderWatchPanel() {
   if (!m) return;
   const last = m.recent_checks.at(-1);
   const incident = state.incidents.find(i => i.status !== "resolved" && i.monitor_id === m.id);
-  const recovered = incident && last?.status === "healthy" && last.checked_at >= incident.first_seen_at;
+  const recovered = !state.activeIncident && incident && last?.status === "healthy" && last.checked_at >= incident.first_seen_at;
   const next = m.schedule?.active ? `Every ${cadence()} · ${nextLabel(m)}`
     : m.schedule ? "Schedule inactive" : "Manual checks";
   const manage = m.schedule ? "Stop watching" : state.interval ? "Schedule" : "";
@@ -1435,7 +1515,7 @@ function wireEvents() {
     form.reset();
     form.elements.url.value = "https://recovery.example/health";
     form.elements.namedItem("name").value = "Checkout";
-    $("watch-repeat").checked = Boolean(state.interval);
+    $("watch-repeat").checked = false;
     syncWatchDialog();
   });
   $("add-monitor-dialog").addEventListener("close", () => { $("watch-token").value = ""; });
@@ -1539,7 +1619,7 @@ function wireEvents() {
         const tone = await checkMonitorById(monitor.id, { run, index: 1, total: 1 });
         run?.end(tone === "error" ? "Added · check failed" : "Service added", { tone });
       }
-      openMonitorTarget(monitor.id, true);
+      openMonitorTarget(monitor.id);
     } catch (err) {
       run?.end("Monitor request failed", { tone: "error" });
       $("watch-error").textContent = err.message;
@@ -1639,13 +1719,26 @@ function wireEvents() {
   $("btn-resolve").addEventListener("click", async () => {
     if (!state.activeIncident) return;
     const btn = $("btn-resolve");
+    const id = state.activeIncident.id;
     const action = state.activeIncident.status === "resolved" ? "reopen" : "resolve";
+    const note = action === "resolve" ? $("resolution-note").value.trim() : "";
+    if (action === "resolve" && !note && !await B3UI.confirm({
+      title: "Resolve without a note?",
+      description: "The postmortem will record the status change without a handoff.",
+      confirmLabel: "Resolve", cancelLabel: "Add note",
+    })) {
+      $("resolution-note").focus();
+      return;
+    }
+    if (state.selectedIncidentId !== id) return;
     btn.disabled = true;
     try {
       const res = await apiJson(`./api/incidents/${encodeURIComponent(state.activeIncident.id)}`, {
         method: "PATCH",
-        body: JSON.stringify({ action }),
+        body: JSON.stringify({ action, note }),
       });
+      if (state.selectedIncidentId !== id) { await refreshDashboard(); return; }
+      $("resolution-note").value = "";
       state.activeIncident = res.incident;
       showToast(action === "resolve" ? "Incident resolved" : "Incident reopened", "ok");
       await refreshDashboard(res.incident.id);
