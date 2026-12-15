@@ -1,4 +1,15 @@
 import {
+  actionsOps,
+  B3IQ,
+  B3IQError,
+  type ClientOptions,
+  inferOps,
+  renderOps,
+  routinesOps,
+  sandboxesOps,
+  visionOps,
+} from "@b3iq/sdk";
+import {
   analyzeCapturedPayload,
   buildSandboxProbeScript,
   parseRcaResponse,
@@ -17,29 +28,10 @@ import type {
   SandboxDiagnosticEvidence,
   VisionScrapeEvidence,
 } from "./types.ts";
+import { postWebhook } from "./webhooks.ts";
 
-const TRANSIENT_RETRY_STATUSES = new Set([429, 503]);
-const DEFAULT_RETRY_DELAYS_MS = [1500, 3000, 5000];
-const MAX_RETRY_AFTER_MS = 6000;
-
-function parseRetryAfterMs(raw: string | null): number | null {
-  if (!raw) return null;
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const sec = Number(trimmed);
-  if (Number.isFinite(sec) && sec >= 0) {
-    return Math.min(MAX_RETRY_AFTER_MS, Math.max(0, Math.round(sec * 1000)));
-  }
-  const dateMs = Date.parse(trimmed);
-  if (Number.isFinite(dateMs)) {
-    return Math.min(MAX_RETRY_AFTER_MS, Math.max(0, dateMs - Date.now()));
-  }
-  return null;
-}
-
-function sleepMs(ms: number): Promise<void> {
-  return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
-}
+/** How often the SDK sends a call again when B3IQ is busy (429 or 503), after the wait the API asks for. */
+const MAX_RETRIES = 3;
 
 function formatErrorMessage(status: number, code: string, message: string): string {
   const lowCode = code.toLowerCase();
@@ -84,234 +76,119 @@ export class B3iqApiError extends Error {
   }
 }
 
+/** A failed SDK call as the app reports it: the route, the API's status and code, and a message for the operator. */
+function toApiError(err: B3IQError, endpoint: string): B3iqApiError {
+  const [status, code] =
+    err.code === "timeout"
+      ? [504, "upstream_timeout"]
+      : err.code === "connection_error"
+        ? [502, "upstream_unreachable"]
+        : [err.status ?? 502, err.code];
+  return new B3iqApiError({
+    status,
+    code,
+    endpoint,
+    message: formatErrorMessage(status, code, err.detail),
+    detail: err.detail,
+  });
+}
+
+/** What the war room needs from B3IQ, called through `@b3iq/sdk`. */
 export class B3iqClient {
   private readonly config: WarRoomConfig;
-  private readonly retryDelaysMs: number[];
+  private readonly sdk: B3IQ;
 
-  constructor(config: WarRoomConfig, options: { retryDelaysMs?: number[] } = {}) {
+  /**
+   * With no options the SDK finds its own way: the node's in-sandbox API when this runs as a deployed service
+   * (no key; the service's `uses:` grant in b3iq.yaml decides what it may call), else https://api.b3iq.org with
+   * `B3IQ_API_KEY`.
+   */
+  constructor(config: WarRoomConfig, options: ClientOptions = {}) {
     this.config = config;
-    this.retryDelaysMs = options.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
+    this.sdk = new B3IQ({ maxRetries: MAX_RETRIES, ...options });
   }
 
-  private buildHeaders(endpoint: string, hasBody: boolean): Record<string, string> {
-    const headers: Record<string, string> = {
-      Accept: "application/json",
-    };
-    const key = this.config.b3iqApiKey.trim();
-    const isInfer = endpoint.startsWith("/v1/infer");
-    if (key && key !== "in-sandbox") {
-      headers.Authorization = `Bearer ${key}`;
-    } else if (isInfer) {
-      headers.Authorization = "Bearer in-sandbox";
+  /** Awaits one SDK call and reports a failure as the app's own `B3iqApiError`, naming the route it called. */
+  private async call<T>(endpoint: string, request: PromiseLike<T>): Promise<T> {
+    try {
+      return await request;
+    } catch (err) {
+      throw err instanceof B3IQError ? toApiError(err, endpoint) : err;
     }
-    if (hasBody) {
-      headers["Content-Type"] = "application/json";
-    }
-    return headers;
-  }
-
-  private async requestJson<T>(
-    method: "GET" | "POST" | "DELETE",
-    endpoint: string,
-    body?: Record<string, unknown>,
-    timeoutMs?: number,
-  ): Promise<{ data: T; elapsedMs: number }> {
-    const url = `${this.config.b3iqApiUrl}${endpoint}`;
-    const headers = this.buildHeaders(endpoint, body !== undefined);
-    const maxRetries = this.retryDelaysMs.length;
-
-    for (let attempt = 0; attempt <= maxRetries; attempt++) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs ?? this.config.probeTimeoutMs);
-      const started = performance.now();
-
-      try {
-        const response = await fetch(url, {
-          method,
-          headers,
-          body: body !== undefined ? JSON.stringify(body) : undefined,
-          signal: controller.signal,
-        });
-
-        const rawText = await response.text();
-        const elapsedMs = Math.round(performance.now() - started);
-
-        if (TRANSIENT_RETRY_STATUSES.has(response.status) && attempt < maxRetries) {
-          const retryAfter = parseRetryAfterMs(response.headers.get("retry-after"));
-          const delayMs = retryAfter !== null ? retryAfter : this.retryDelaysMs[attempt];
-          await sleepMs(delayMs);
-          continue;
-        }
-
-        let parsed: Record<string, unknown> | null = null;
-        if (rawText.trim().length > 0) {
-          try {
-            parsed = JSON.parse(rawText) as Record<string, unknown>;
-          } catch {
-            parsed = null;
-          }
-        }
-
-        if (!response.ok) {
-          const errObj =
-            parsed && typeof parsed.error === "object" && parsed.error !== null
-              ? (parsed.error as Record<string, unknown>)
-              : parsed;
-          const code =
-            typeof errObj?.code === "string"
-              ? errObj.code
-              : `http_${response.status}`;
-          const rawMessage =
-            typeof errObj?.message === "string"
-              ? errObj.message
-              : `B3IQ ${method} ${endpoint} failed with HTTP ${response.status}`;
-          const message = formatErrorMessage(response.status, code, rawMessage);
-          throw new B3iqApiError({
-            status: response.status,
-            code,
-            endpoint,
-            message,
-            detail: rawText.slice(0, 500),
-          });
-        }
-
-        return { data: (parsed ?? {}) as T, elapsedMs };
-      } catch (err) {
-        if (err instanceof B3iqApiError) {
-          throw err;
-        }
-        const isAbort = err instanceof Error && err.name === "AbortError";
-        throw new B3iqApiError({
-          status: isAbort ? 504 : 502,
-          code: isAbort ? "upstream_timeout" : "upstream_unreachable",
-          endpoint,
-          message: isAbort
-            ? `B3IQ request timed out calling ${endpoint} (${this.config.b3iqApiUrl})`
-            : `Failed to reach B3IQ gateway at ${this.config.b3iqApiUrl}${endpoint}: ${err instanceof Error ? err.message : String(err)}`,
-        });
-      } finally {
-        clearTimeout(timer);
-      }
-    }
-
-    throw new B3iqApiError({
-      status: 503,
-      code: "retry_exhausted",
-      endpoint,
-      message: `B3IQ ${method} ${endpoint} failed after retries`,
-    });
   }
 
   async visionScrape(url: string): Promise<VisionScrapeEvidence> {
-    interface VisionResponse {
-      url?: string;
-      final_url?: string;
-      status_code?: number;
-      content_type?: string;
-      tier?: string;
-      cache?: string | { state?: string; age_s?: number };
-      markdown?: string;
-      text?: string;
-      html?: string;
-      warnings?: string[];
-      metadata?: { title?: string };
-      timing?: { total_ms?: number };
-    }
-
-    const { data, elapsedMs } = await this.requestJson<VisionResponse>(
-      "POST",
-      "/v1/vision/scrape",
-      {
-        url,
-        formats: ["markdown", "text", "html"],
-        only_main_content: false,
-        timeout_ms: Math.min(this.config.probeTimeoutMs, 25000),
-      },
-      this.config.probeTimeoutMs + 5000,
+    const { data: page, response } = await this.call(
+      visionOps.scrape.path,
+      this.sdk.vision
+        .scrape(
+          {
+            url,
+            formats: ["markdown", "text", "html"],
+            only_main_content: false,
+            timeout_ms: Math.min(this.config.probeTimeoutMs, 25000),
+          },
+          { timeoutMs: this.config.probeTimeoutMs + 5000 },
+        )
+        .withResponse(),
     );
 
-    const cacheState =
-      typeof data.cache === "string"
-        ? data.cache
-        : typeof data.cache === "object" && data.cache !== null && typeof data.cache.state === "string"
-          ? data.cache.state
-          : null;
-    const isCacheHit = cacheState?.toLowerCase() === "hit";
-    const serverTimingMs =
-      typeof data.timing?.total_ms === "number" && data.timing.total_ms > 0
-        ? Math.round(data.timing.total_ms)
-        : 0;
+    const isCacheHit = page.cache.state === "hit";
+    const serverTimingMs = page.timing.total_ms > 0 ? Math.round(page.timing.total_ms) : 0;
     // Vision cache hits often report 1-2ms server lookup time; prefer the full HTTP round-trip
     // latency whenever Vision served a cache hit or reported implausibly tiny sub-10ms timing.
     const latencyMs =
       isCacheHit || serverTimingMs < 10
-        ? Math.max(serverTimingMs, elapsedMs)
+        ? Math.max(serverTimingMs, Math.round(response.elapsedMs))
         : serverTimingMs;
 
     return {
-      url: data.url || url,
-      final_url: data.final_url || url,
-      status_code: typeof data.status_code === "number" ? data.status_code : 0,
-      content_type: data.content_type ?? null,
-      tier: data.tier || "fetch",
-      cache_state: cacheState,
-      title: data.metadata?.title ?? null,
+      url: page.url,
+      final_url: page.final_url,
+      status_code: page.status_code,
+      content_type: page.content_type ?? null,
+      tier: page.tier,
+      cache_state: page.cache.state,
+      title: page.metadata?.title ?? null,
       latency_ms: latencyMs,
-      markdown_excerpt: (data.markdown ?? "").slice(0, 4000),
-      text_excerpt: (data.text ?? "").slice(0, 4000),
-      html_excerpt: (data.html ?? "").slice(0, 6000),
-      warnings: Array.isArray(data.warnings) ? data.warnings.slice(0, 8) : [],
+      markdown_excerpt: (page.markdown ?? "").slice(0, 4000),
+      text_excerpt: (page.text ?? "").slice(0, 4000),
+      html_excerpt: (page.html ?? "").slice(0, 6000),
+      warnings: page.warnings.slice(0, 8),
     };
   }
 
   async renderScreenshot(url: string): Promise<RenderScreenshotEvidence> {
-    interface RenderResponse {
-      id?: string;
-      status_code?: number;
-      final_url?: string;
-      width?: number;
-      height?: number;
-      format?: string;
-      expires_at?: string;
-      timing?: { total_ms?: number };
-      artifacts?: Array<{
-        id?: string;
-        url?: string;
-        content_type?: string;
-        width?: number;
-        height?: number;
-      }>;
-    }
-
-    const { data, elapsedMs } = await this.requestJson<RenderResponse>(
-      "POST",
-      "/v1/render/screenshots",
-      {
-        url,
-        viewport: { width: 1280, height: 800 },
-        dpr: 1,
-        format: "png",
-        timeout_ms: Math.min(this.config.probeTimeoutMs, 25000),
-      },
-      this.config.probeTimeoutMs + 5000,
+    const { data: shot, response } = await this.call(
+      renderOps.createScreenshot.path,
+      this.sdk.render
+        .createScreenshot(
+          {
+            url,
+            viewport: { width: 1280, height: 800 },
+            dpr: 1,
+            format: "png",
+            timeout_ms: Math.min(this.config.probeTimeoutMs, 25000),
+          },
+          { timeoutMs: this.config.probeTimeoutMs + 5000 },
+        )
+        .withResponse(),
     );
 
-    const primary = Array.isArray(data.artifacts) ? data.artifacts[0] : undefined;
+    const primary = shot.artifacts[0];
     return {
-      screenshot_id: data.id ?? null,
+      screenshot_id: shot.id,
       url,
-      final_url: data.final_url ?? url,
-      status_code: typeof data.status_code === "number" ? data.status_code : null,
-      width: data.width ?? primary?.width ?? 1280,
-      height: data.height ?? primary?.height ?? 800,
-      format: data.format || "png",
+      final_url: shot.final_url ?? url,
+      status_code: shot.status_code ?? null,
+      width: shot.width,
+      height: shot.height,
+      format: shot.format,
       artifact_id: primary?.id ?? null,
       artifact_url: primary?.url ?? null,
-      expires_at: data.expires_at ?? null,
+      expires_at: shot.expires_at,
       timing_ms:
-        typeof data.timing?.total_ms === "number" && data.timing.total_ms > 0
-          ? Math.round(data.timing.total_ms)
-          : elapsedMs,
+        shot.timing && shot.timing.total_ms > 0 ? Math.round(shot.timing.total_ms) : Math.round(response.elapsedMs),
     };
   }
 
@@ -324,19 +201,6 @@ export class B3iqClient {
     body: string;
     html: string;
   }): Promise<SandboxDiagnosticEvidence> {
-    interface SandboxCreateResponse {
-      id: string;
-      status: string;
-    }
-    interface SandboxExecResponse {
-      exit_code: number | null;
-      signal: string | null;
-      timed_out: boolean;
-      stdout: string;
-      stderr: string;
-      duration_ms: number;
-    }
-
     let sandboxId: string | null = null;
     let cleanedUp = false;
     const started = performance.now();
@@ -344,48 +208,40 @@ export class B3iqClient {
     let thrown: unknown = null;
 
     try {
-      const created = await this.requestJson<SandboxCreateResponse>(
-        "POST",
-        "/v1/sandboxes",
-        {
-          template: "base",
-          vcpu: 1,
-          memory_mib: 512,
-          timeout_s: 120,
-          egress: { mode: "deny" },
-          metadata: {
-            "b3iq.item": "sandbox/probe",
-            "b3iq.app": "b3-incident-warroom",
-            app: "incident-warroom",
-            role: "probe",
+      const created = await this.call(
+        sandboxesOps.createSandbox.path,
+        this.sdk.sandboxes.createSandbox(
+          {
+            template: "base",
+            vcpu: 1,
+            memory_mib: 512,
+            timeout_s: 120,
+            egress: { mode: "deny" },
+            metadata: {
+              "b3iq.item": "sandbox/probe",
+              "b3iq.app": "b3-incident-warroom",
+              app: "incident-warroom",
+              role: "probe",
+            },
           },
-        },
-        20000,
+          { timeoutMs: 20000 },
+        ),
       );
+      sandboxId = created.id;
 
-      sandboxId = created.data.id;
-      if (!sandboxId) {
-        throw new B3iqApiError({
-          status: 502,
-          code: "missing_sandbox_id",
-          endpoint: "/v1/sandboxes",
-          message: "B3IQ /v1/sandboxes returned no sandbox ID",
-        });
-      }
-
-      const execRes = await this.requestJson<SandboxExecResponse>(
-        "POST",
-        `/v1/sandboxes/${encodeURIComponent(sandboxId)}/exec`,
-        {
-          cmd: ["node", "-e", buildSandboxProbeScript()],
-          stdin: JSON.stringify(payload),
-          timeout_ms: 20000,
-        },
-        25000,
+      const exec = await this.call(
+        sandboxesOps.exec.path.replace("{sandbox_id}", sandboxId),
+        this.sdk.sandboxes.exec(
+          sandboxId,
+          {
+            cmd: ["node", "-e", buildSandboxProbeScript()],
+            stdin: JSON.stringify(payload),
+            timeout_ms: 20000,
+          },
+          { timeoutMs: 25000 },
+        ),
       );
-
-      const stdout = execRes.data.stdout ?? "";
-      const stderr = execRes.data.stderr ?? "";
+      const { stdout, stderr } = exec;
 
       let parsed: ReturnType<typeof analyzeCapturedPayload>;
       try {
@@ -397,8 +253,8 @@ export class B3iqClient {
       result = {
         sandbox_id: sandboxId,
         template: "base",
-        exit_code: execRes.data.exit_code,
-        duration_ms: Math.round(execRes.data.duration_ms || performance.now() - started),
+        exit_code: exec.exit_code,
+        duration_ms: Math.round(exec.duration_ms || performance.now() - started),
         cleaned_up: false,
         fingerprint: parsed.fingerprint,
         classification: parsed.classification,
@@ -417,7 +273,7 @@ export class B3iqClient {
     } finally {
       if (sandboxId) {
         try {
-          await this.requestJson("DELETE", `/v1/sandboxes/${encodeURIComponent(sandboxId)}`, undefined, 10000);
+          await this.sdk.sandboxes.deleteSandbox(sandboxId, { timeoutMs: 10000 });
           cleanedUp = true;
           if (result) result.cleaned_up = true;
         } catch {
@@ -438,35 +294,26 @@ export class B3iqClient {
   }
 
   async searchHackerNewsOutage(query: string): Promise<HnCorrelationEvidence> {
-    interface ActionCallResponse {
-      object?: string;
-      ref?: string;
-      output?: {
-        stories?: RawHnStory[];
-        total?: number;
-      };
-      timing?: { total_ms?: number };
-    }
-
-    const { data, elapsedMs } = await this.requestJson<ActionCallResponse>(
-      "POST",
-      "/v1/actions/call",
-      {
-        ref: "io.b3os/hacker-news/search-recent@1",
-        input: {
-          query,
-          type: "story",
-          hits_per_page: 8,
-        },
-      },
-      15000,
+    const { data, response } = await this.call(
+      actionsOps.call.path,
+      this.sdk.actions
+        .call(
+          {
+            ref: "io.b3os/hacker-news/search-recent@1",
+            input: {
+              query,
+              type: "story",
+              hits_per_page: 8,
+            },
+          },
+          { timeoutMs: 15000 },
+        )
+        .withResponse(),
     );
 
-    const stories = Array.isArray(data.output?.stories) ? data.output.stories : [];
-    const timingMs =
-      typeof data.timing?.total_ms === "number" && data.timing.total_ms > 0
-        ? Math.round(data.timing.total_ms)
-        : elapsedMs;
+    const output = data.output as { stories?: RawHnStory[] } | null;
+    const stories = Array.isArray(output?.stories) ? output.stories : [];
+    const timingMs = data.timing.total_ms > 0 ? Math.round(data.timing.total_ms) : Math.round(response.elapsedMs);
 
     return scoreHnOutageCorrelation(query, stories, Date.now(), timingMs);
   }
@@ -481,15 +328,6 @@ export class B3iqClient {
     sandbox: SandboxDiagnosticEvidence | null;
     hn: HnCorrelationEvidence | null;
   }): Promise<RcaSynthesis> {
-    interface ChatCompletionResponse {
-      model?: string;
-      choices?: Array<{
-        message?: {
-          content?: string | Array<{ type?: string; text?: string }>;
-        };
-      }>;
-    }
-
     const systemPrompt = [
       "You are a principal SRE incident commander synthesizing forensic telemetry collected by B3IQ primitives.",
       "Respond with strict JSON only (no markdown wrapper) matching this schema:",
@@ -563,35 +401,28 @@ export class B3iqClient {
         : null,
     };
 
-    const { data } = await this.requestJson<ChatCompletionResponse>(
-      "POST",
-      "/v1/infer/chat/completions",
-      {
-        model: this.config.b3iqModel,
-        temperature: 0.2,
-        max_tokens: 1400,
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: JSON.stringify(evidencePacket, null, 2) },
-        ],
-      },
-      45000,
+    const completion = await this.call(
+      inferOps.createChatCompletion.path,
+      this.sdk.infer.createChatCompletion(
+        {
+          model: this.config.b3iqModel,
+          temperature: 0.2,
+          max_tokens: 1400,
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: JSON.stringify(evidencePacket, null, 2) },
+          ],
+        },
+        { timeoutMs: 45000 },
+      ),
     );
 
-    const rawContent = data.choices?.[0]?.message?.content;
-    const text =
-      typeof rawContent === "string"
-        ? rawContent
-        : Array.isArray(rawContent)
-          ? rawContent.map((part) => part.text ?? "").join("\n")
-          : "";
-
-    return parseRcaResponse(text, {
+    return parseRcaResponse(completion.choices[0]?.message.content ?? "", {
       url: context.url,
       title: context.title,
       symptom: context.symptom,
       severityHint: context.severityHint,
-      model: data.model || this.config.b3iqModel,
+      model: completion.model || this.config.b3iqModel,
       vision: context.vision,
       sandbox: context.sandbox,
       hn: context.hn,
@@ -599,27 +430,17 @@ export class B3iqClient {
   }
 
   async triggerHealthProbeRoutine(url: string): Promise<RoutineRunResult> {
-    interface RoutineRunResponse {
-      id?: string;
-      status?: string;
-      created_at?: string;
-    }
-
-    const { data } = await this.requestJson<RoutineRunResponse>(
-      "POST",
-      "/v1/routines/health-probe/runs",
-      {
-        input: { url },
-      },
-      15000,
+    const run = await this.call(
+      routinesOps.createRun.path.replace("{routine}", "health-probe"),
+      this.sdk.routines.createRun("health-probe", { input: { url } }, { timeoutMs: 15000 }),
     );
 
     return {
-      run_id: data.id || "run_unknown",
+      run_id: run.id,
       routine: "health-probe",
-      status: data.status || "queued",
+      status: run.status,
       url,
-      created_at: data.created_at || new Date().toISOString(),
+      created_at: run.created_at,
     };
   }
 
@@ -640,18 +461,19 @@ export class B3iqClient {
 
     if (this.config.alertActionRef) {
       try {
-        await this.requestJson(
-          "POST",
-          "/v1/actions/call",
-          {
-            ref: this.config.alertActionRef,
-            input: {
-              ...(this.config.alertActionChannel ? { channel: this.config.alertActionChannel } : {}),
-              text: summaryText,
-              subject: `[${incident.severity}] ${incident.title}`,
+        await this.call(
+          actionsOps.call.path,
+          this.sdk.actions.call(
+            {
+              ref: this.config.alertActionRef,
+              input: {
+                ...(this.config.alertActionChannel ? { channel: this.config.alertActionChannel } : {}),
+                text: summaryText,
+                subject: `[${incident.severity}] ${incident.title}`,
+              },
             },
-          },
-          10000,
+            { timeoutMs: 10000 },
+          ),
         );
         channels.push({
           channel: `b3iq-action:${this.config.alertActionRef}`,
@@ -669,11 +491,7 @@ export class B3iqClient {
 
     if (this.config.alertSlackWebhookUrl) {
       try {
-        const res = await fetch(this.config.alertSlackWebhookUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text: summaryText }),
-        });
+        const res = await postWebhook(this.config.alertSlackWebhookUrl, { text: summaryText });
         channels.push({
           channel: "slack-webhook",
           ok: res.ok,
@@ -691,11 +509,7 @@ export class B3iqClient {
 
     if (this.config.alertDiscordWebhookUrl) {
       try {
-        const res = await fetch(this.config.alertDiscordWebhookUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ content: summaryText }),
-        });
+        const res = await postWebhook(this.config.alertDiscordWebhookUrl, { content: summaryText });
         channels.push({
           channel: "discord-webhook",
           ok: res.ok,

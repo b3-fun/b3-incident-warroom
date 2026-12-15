@@ -5,6 +5,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
+import type { ClientOptions } from "@b3iq/sdk";
 import { serve } from "@hono/node-server";
 import { buildSandboxProbeScript } from "../src/analyzer.ts";
 import { createApp } from "../src/app.ts";
@@ -12,6 +13,18 @@ import { B3iqApiError, B3iqClient } from "../src/b3iq.ts";
 import { loadConfig, type WarRoomConfig } from "../src/config.ts";
 import { WarRoomStore } from "../src/db.ts";
 import { WarRoomEngine } from "../src/warroom.ts";
+
+/** SDK options that send every call to a mock API, as the SDK does from inside a deployed service: no key. */
+function onNode(url: string, extra: ClientOptions = {}): ClientOptions {
+  return { nodeUrl: url, apiKey: null, ...extra };
+}
+
+/** Answers with an RFC 9457 problem, the API's error body. A busy answer asks for an immediate retry. */
+function sendProblem(res: http.ServerResponse, status: number, code: string, detail: string): void {
+  const busy = status === 429 || status === 503;
+  res.writeHead(status, { "Content-Type": "application/problem+json", ...(busy ? { "Retry-After": "0" } : {}) });
+  res.end(JSON.stringify({ type: `https://docs.b3iq.org/errors#${code}`, title: code, status, code, detail }));
+}
 
 interface MockB3iqState {
   scrapeMode: "healthy" | "outage_502" | "cached_fast";
@@ -94,7 +107,7 @@ function startMockB3iqServer(): Promise<{
             status_code: 502,
             content_type: "text/html; charset=utf-8",
             tier: "browser",
-            cache: "miss",
+            cache: { state: "miss", age_s: 0 },
             metadata: { title: "502 Bad Gateway | Cloudflare" },
             markdown: "# 502 Bad Gateway\nCloudflare Ray ID: 9a8b7c6d5e4f3210-SJC",
             text: "502 Bad Gateway Cloudflare Ray ID: 9a8b7c6d5e4f3210-SJC",
@@ -110,7 +123,7 @@ function startMockB3iqServer(): Promise<{
           status_code: 200,
           content_type: "text/html; charset=utf-8",
           tier: "fetch",
-          cache: "miss",
+          cache: { state: "miss", age_s: 0 },
           metadata: { title: "Payments API — Operational" },
           markdown: "# Payments API\nAll systems operational",
           text: "Payments API All systems operational",
@@ -170,7 +183,7 @@ function startMockB3iqServer(): Promise<{
 
       if (method === "POST" && /^\/v1\/sandboxes\/[^/]+\/exec$/.test(reqPath)) {
         if (state.failSandboxExec) {
-          return send(500, { error: { code: "exec_failed", message: "Simulated sandbox exec crash" } });
+          return sendProblem(res, 502, "sandbox_unreachable", "Simulated sandbox exec crash");
         }
         return send(200, {
           object: "exec_result",
@@ -208,7 +221,7 @@ function startMockB3iqServer(): Promise<{
 
       if (method === "POST" && reqPath === "/v1/actions/call") {
         if (body.ref !== "io.b3os/hacker-news/search-recent@1") {
-          return send(422, { error: { code: "invalid_ref", message: `Unexpected ref ${String(body.ref)}` } });
+          return sendProblem(res, 404, "action_not_found", `Unexpected ref ${String(body.ref)}`);
         }
         return send(200, {
           object: "action_result",
@@ -288,7 +301,7 @@ function startMockB3iqServer(): Promise<{
         });
       }
 
-      return send(404, { error: { code: "not_found", message: `Unhandled mock path ${method} ${reqPath}` } });
+      return sendProblem(res, 404, "route_not_found", `Unhandled mock path ${method} ${reqPath}`);
     });
   });
 
@@ -326,15 +339,13 @@ describe("b3-incident-warroom integration & unit tests", () => {
     config = loadConfig({
       PORT: "0",
       DATA_DIR: tmpDir,
-      B3IQ_API_URL: mockB3iq.url,
-      B3IQ_API_KEY: "in-sandbox",
       B3IQ_MODEL: "b3os/default",
       DEMO_MODE: "0",
       SEED_DEFAULT_MONITORS: "0",
     });
 
     store = new WarRoomStore(dbPath, { seedDefaults: false });
-    engine = new WarRoomEngine(store, new B3iqClient(config), config);
+    engine = new WarRoomEngine(store, new B3iqClient(config, onNode(mockB3iq.url)), config);
     const app = createApp(engine);
 
     await new Promise<void>((resolve) => {
@@ -439,7 +450,7 @@ describe("b3-incident-warroom integration & unit tests", () => {
     assert.equal(okCheck.check.http_status, 200);
     assert.equal(okCheck.incident, null);
 
-    // Verify placeholder "in-sandbox" is NEVER sent to non-infer endpoints (/v1/vision/scrape)
+    // Inside the service the SDK sends no key: the service's grant decides what it may call.
     const scrapeCall = mockB3iq.state.calls.find((c) => c.path === "/v1/vision/scrape");
     assert.equal(scrapeCall?.auth, undefined);
 
@@ -553,13 +564,13 @@ describe("b3-incident-warroom integration & unit tests", () => {
     assert.ok(incident.rca.remediation_steps.length >= 2);
     assert.ok(mockB3iq.state.deletedSandboxes.includes(incident.sandbox.sandbox_id));
 
-    // Verify sandbox creation tagged b3iq.item = "sandbox/probe" and /v1/infer got Bearer in-sandbox
+    // Verify sandbox creation tagged b3iq.item = "sandbox/probe", and that no call carries a key
     const createSbxCall = mockB3iq.state.calls.find((c) => c.method === "POST" && c.path === "/v1/sandboxes");
     const sbxMeta = (createSbxCall?.body as { metadata?: Record<string, string> })?.metadata;
     assert.equal(sbxMeta?.["b3iq.item"], "sandbox/probe");
     assert.equal(createSbxCall?.auth, undefined);
     const inferCall = mockB3iq.state.calls.find((c) => c.path === "/v1/infer/chat/completions");
-    assert.equal(inferCall?.auth, "Bearer in-sandbox");
+    assert.equal(inferCall?.auth, undefined);
 
     // Lifecycle transitions + operator note
     const ackRes = await fetch(`${appUrl}/api/incidents/${incident.id}`, {
@@ -616,7 +627,7 @@ describe("b3-incident-warroom integration & unit tests", () => {
     });
     assert.equal(res.status, 200);
     const payload = (await res.json()) as { incident: { sandbox: { error?: string } } };
-    assert.match(payload.incident.sandbox.error || "", /exec_failed/);
+    assert.match(payload.incident.sandbox.error || "", /^sandbox_unreachable \(HTTP 502\) on \/v1\/sandboxes\/sbx_\w+\/exec: /);
     assert.equal(mockB3iq.state.createdSandboxes.length, beforeCreated + 1);
     assert.equal(mockB3iq.state.deletedSandboxes.length, beforeDeleted + 1);
     mockB3iq.state.failSandboxExec = false;
@@ -646,22 +657,22 @@ describe("b3-incident-warroom integration & unit tests", () => {
     const offlineDir = fs.mkdtempSync(path.join(os.tmpdir(), "b3-warroom-offline-"));
     const offlineCfg = loadConfig({
       DATA_DIR: offlineDir,
-      B3IQ_API_URL: "http://127.0.0.1:1",
-      B3IQ_API_KEY: "in-sandbox",
       DEMO_MODE: "0",
       PROBE_TIMEOUT_MS: "2000",
       SEED_DEFAULT_MONITORS: "0",
     });
     const offlineStore = new WarRoomStore(offlineCfg.dbPath, { seedDefaults: false });
-    const offlineEngine = new WarRoomEngine(offlineStore, new B3iqClient(offlineCfg), offlineCfg);
+    const offlineClient = new B3iqClient(offlineCfg, onNode("http://127.0.0.1:1", { maxRetries: 0 }));
+    const offlineEngine = new WarRoomEngine(offlineStore, offlineClient, offlineCfg);
     const offlineApp = createApp(offlineEngine);
 
     try {
       const mon = offlineStore.createMonitor({ name: "Offline Check", url: "https://example.com/" });
       const checkRes = await offlineApp.request(`/api/monitors/${mon.id}/check`, { method: "POST" });
       assert.equal(checkRes.status, 502);
-      const checkErr = (await checkRes.json()) as { error: { code: string } };
+      const checkErr = (await checkRes.json()) as { error: { code: string; endpoint: string } };
       assert.equal(checkErr.error.code, "upstream_unreachable");
+      assert.equal(checkErr.error.endpoint, "/v1/vision/scrape");
 
       const triageRes = await offlineApp.request("/api/incidents/triage?sync=1", {
         method: "POST",
@@ -811,7 +822,7 @@ describe("b3-incident-warroom integration & unit tests", () => {
   it("uses full round-trip latency when Vision returns a 1ms cache-hit timing", async () => {
     mockB3iq.state.scrapeMode = "cached_fast";
     try {
-      const client = new B3iqClient(config);
+      const client = new B3iqClient(config, onNode(mockB3iq.url));
       const scrape = await client.visionScrape("https://b3iq.org/");
       assert.equal(scrape.status_code, 200);
       assert.equal(scrape.cache_state, "hit");
@@ -824,38 +835,35 @@ describe("b3-incident-warroom integration & unit tests", () => {
     }
   });
 
-  it("retries transient 429/503, does not retry 404, supports B3OS_API_KEY, and sets cleaned_up=false when sandbox creation fails", async () => {
-    const cfgFallback = loadConfig({ B3OS_API_KEY: "b3os_token_123" });
-    assert.equal(cfgFallback.b3iqApiKey, "b3os_token_123");
-
+  it("retries a busy API, reports a 404 without a retry, and sets cleaned_up=false when sandbox creation fails", async () => {
     let visionAttempts = 0;
+    let sandboxAttempts = 0;
     let notFoundAttempts = 0;
     const retryServer = http.createServer((req, res) => {
       res.setHeader("Connection", "close");
       if (req.url === "/v1/vision/scrape") {
         visionAttempts += 1;
-        if (visionAttempts === 1) {
-          res.writeHead(503, { "Content-Type": "application/json", "Retry-After": "0" });
-          res.end(JSON.stringify({ error: { code: "node_unavailable", message: "warming" } }));
-          return;
-        }
-        if (visionAttempts === 2) {
-          res.writeHead(429, { "Content-Type": "application/json", "Retry-After": "0" });
-          res.end(JSON.stringify({ error: { code: "concurrency_limited", message: "busy" } }));
-          return;
-        }
+        if (visionAttempts === 1) return sendProblem(res, 503, "node_unavailable", "warming");
+        if (visionAttempts === 2) return sendProblem(res, 429, "concurrency_limited", "busy");
         res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ status_code: 200, url: "https://example.com/", final_url: "https://example.com/", timing: { total_ms: 42 } }));
+        res.end(JSON.stringify({
+          object: "scrape",
+          url: "https://example.com/",
+          final_url: "https://example.com/",
+          status_code: 200,
+          tier: "fetch",
+          cache: { state: "miss", age_s: 0 },
+          warnings: [],
+          timing: { total_ms: 42 },
+        }));
         return;
       }
       if (req.url === "/v1/sandboxes") {
-        res.writeHead(429, { "Content-Type": "application/json", "Retry-After": "0" });
-        res.end(JSON.stringify({ error: { code: "concurrency_limited", message: "max active sandboxes" } }));
-        return;
+        sandboxAttempts += 1;
+        return sendProblem(res, 429, "concurrency_limited", "max active sandboxes");
       }
       notFoundAttempts += 1;
-      res.writeHead(404, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: { code: "not_found", message: "missing" } }));
+      sendProblem(res, 404, "routine_not_found", "missing");
     });
 
     await new Promise<void>((resolve) => retryServer.listen(0, "127.0.0.1", () => resolve()));
@@ -865,21 +873,24 @@ describe("b3-incident-warroom integration & unit tests", () => {
     try {
       const retryCfg = loadConfig({
         DATA_DIR: tmpRetryDir,
-        B3IQ_API_URL: `http://127.0.0.1:${port}`,
-        B3IQ_API_KEY: "in-sandbox",
         DEMO_MODE: "0",
         SEED_DEFAULT_MONITORS: "0",
       });
-      const retryClient = new B3iqClient(retryCfg, { retryDelaysMs: [0, 0, 0] });
+      const retryClient = new B3iqClient(retryCfg, onNode(`http://127.0.0.1:${port}`));
 
       const scrape = await retryClient.visionScrape("https://example.com/");
       assert.equal(scrape.status_code, 200);
       assert.equal(visionAttempts, 3);
 
-      // 404 must NOT be retried
+      // A 404 is not retried, and reaches the app with the API's status, code and detail and the route called.
       await assert.rejects(
         () => retryClient.triggerHealthProbeRoutine("https://example.com/"),
-        (err: unknown) => err instanceof B3iqApiError && err.status === 404,
+        (err: unknown) =>
+          err instanceof B3iqApiError &&
+          err.status === 404 &&
+          err.code === "routine_not_found" &&
+          err.detail === "missing" &&
+          err.endpoint === "/v1/routines/health-probe/runs",
       );
       assert.equal(notFoundAttempts, 1);
 
@@ -892,6 +903,7 @@ describe("b3-incident-warroom integration & unit tests", () => {
         assert.equal(detail.sandbox?.sandbox_id, null);
         assert.equal(detail.sandbox?.cleaned_up, false);
         assert.match(detail.sandbox?.error || "", /concurrency limit/i);
+        assert.equal(sandboxAttempts, 4, "a busy sandbox create is sent again three times");
 
         // Verify boot does NOT fabricate fake 746ms/503 checks for incidents lacking real vision_json
         const mon = retryStore.createMonitor({ name: "No Fake Check", url: "https://nofake.example.com/" });
@@ -1020,4 +1032,15 @@ describe("per-service opt-in watches", () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+it("the app reaches B3IQ only through @b3iq/sdk", () => {
+  const src = new URL("../src/", import.meta.url);
+  for (const file of fs.readdirSync(src)) {
+    const code = fs.readFileSync(new URL(file, src), "utf8");
+    assert.doesNotMatch(code, /\/v1\/[a-z]/, `${file} names an API path: call it through @b3iq/sdk`);
+    // webhooks.ts posts alerts to the operator's own Slack and Discord webhook URLs, which are not B3IQ.
+    if (file === "webhooks.ts") continue;
+    assert.doesNotMatch(code, /\bfetch\(/, `${file} calls fetch: call B3IQ through @b3iq/sdk`);
+  }
 });

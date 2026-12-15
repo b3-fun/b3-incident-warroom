@@ -599,7 +599,7 @@ export class WarRoomEngine {
 
     if (upstreamFailures === 4 && !this.config.demoMode) {
       const failDetail =
-        "All 4 B3IQ diagnostic primitives failed. Verify B3IQ_API_URL and B3IQ_API_KEY (or sandbox grant) before retrying.";
+        "All 4 B3IQ diagnostic primitives failed. Verify B3IQ_API_KEY (or the service's grant in b3iq.yaml) before retrying.";
       this.store.updateIncidentTriage(incidentId, { triage_state: "failed" });
       this.emitStage(incidentId, "rca", "error", "Triage aborted — upstream B3IQ unreachable", failDetail);
       this.recordAndBroadcastEvent({

@@ -20,7 +20,7 @@ const server = serve(
     port: config.port,
   },
   (info) => {
-    const modeLabel = config.demoMode ? "DEMO_MODE" : `B3IQ (${config.b3iqApiUrl})`;
+    const modeLabel = config.demoMode ? "DEMO_MODE" : "B3IQ";
     console.log(
       `[b3-incident-warroom] listening on http://${info.address}:${info.port} — db=${config.dbPath} — ${modeLabel} — model=${config.b3iqModel}`,
     );
