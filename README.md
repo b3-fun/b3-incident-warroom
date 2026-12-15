@@ -53,7 +53,7 @@ Deploy [b3iq.yaml](./b3iq.yaml). A new live deployment starts empty with manual 
 
 The operator token protects scheduling and deletion of scheduled services. The dashboard, manual checks, triage and history remain shared. Restrict access to the public service and keep secrets out of monitored URLs and responses.
 
-For a local live run, unset `DEMO_MODE`, configure `B3IQ_API_URL` and supply `B3IQ_API_KEY` as a secret if your gateway requires it. Use `HOST=127.0.0.1 DATA_DIR=./data/live npm start` to keep live history separate.
+For a local live run, unset `DEMO_MODE` and set `B3IQ_API_KEY` to a key from [b3iq.org/dashboard/keys](https://b3iq.org/dashboard/keys). Use `HOST=127.0.0.1 DATA_DIR=./data/live npm start` to keep live history separate.
 
 ## API and upgrades
 

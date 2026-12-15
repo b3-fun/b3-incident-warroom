@@ -5,8 +5,6 @@ export interface WarRoomConfig {
   host: string;
   dataDir: string;
   dbPath: string;
-  b3iqApiUrl: string;
-  b3iqApiKey: string;
   b3iqModel: string;
   demoMode: boolean;
   probeTimeoutMs: number;
@@ -49,12 +47,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): WarRoomConfig 
   const rawInterval = env.AUTO_POLL_INTERVAL_S?.trim() || (demoMode ? "30" : "0");
   const interval = /^\d+$/.test(rawInterval) ? Number(rawInterval) : 0;
   const dataDir = path.resolve(env.DATA_DIR?.trim() || "./data");
-  const apiUrl = (
-    env.B3IQ_API_URL?.trim() ||
-    env.B3OS_API_URL?.trim() ||
-    "http://127.0.0.1:7700"
-  ).replace(/\/+$/, "");
-  const apiKey = env.B3IQ_API_KEY?.trim() || env.B3OS_API_KEY?.trim() || "";
   const model = env.B3IQ_MODEL?.trim() || env.B3OS_MODEL?.trim() || "b3os/default";
 
   return {
@@ -62,8 +54,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): WarRoomConfig 
     host: env.HOST?.trim() || "0.0.0.0",
     dataDir,
     dbPath: path.join(dataDir, "warroom.db"),
-    b3iqApiUrl: apiUrl,
-    b3iqApiKey: apiKey,
     b3iqModel: model,
     demoMode,
     monitorToken,
