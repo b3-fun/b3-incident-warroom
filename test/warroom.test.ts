@@ -28,6 +28,8 @@ function sendProblem(res: http.ServerResponse, status: number, code: string, det
 
 interface MockB3iqState {
   scrapeMode: "healthy" | "outage_502" | "cached_fast";
+  /** Pages the pretend page cache holds a good copy of. */
+  cachedUrls: Set<string>;
   failSandboxExec: boolean;
   calls: Array<{ method: string; path: string; auth: string | undefined; body: unknown }>;
   createdSandboxes: string[];
@@ -41,6 +43,7 @@ function startMockB3iqServer(): Promise<{
 }> {
   const state: MockB3iqState = {
     scrapeMode: "healthy",
+    cachedUrls: new Set(),
     failSandboxExec: false,
     calls: [],
     createdSandboxes: [],
@@ -79,6 +82,25 @@ function startMockB3iqServer(): Promise<{
 
       if (method === "POST" && reqPath === "/v1/vision/scrape") {
         const targetUrl = String(body.url || "https://example.com/");
+        // Vision answers from its page cache unless the call sets `max_age_ms: 0`. Only pages that loaded are kept.
+        if (state.scrapeMode === "outage_502" && body.max_age_ms !== 0 && state.cachedUrls.has(targetUrl)) {
+          return send(200, {
+            object: "scrape",
+            url: targetUrl,
+            final_url: targetUrl,
+            status_code: 200,
+            content_type: "text/html; charset=utf-8",
+            tier: "fetch",
+            cache: { state: "hit", age_s: 60 },
+            metadata: { title: "Payments API — Operational" },
+            markdown: "# Payments API\nAll systems operational",
+            text: "Payments API All systems operational",
+            html: "<html><body>All systems operational</body></html>",
+            warnings: [],
+            timing: { total_ms: 1 },
+          });
+        }
+        if (state.scrapeMode === "healthy") state.cachedUrls.add(targetUrl);
         if (state.scrapeMode === "cached_fast") {
           setTimeout(() => {
             send(200, {
@@ -504,6 +526,33 @@ describe("b3-incident-warroom integration & unit tests", () => {
     // 6. Delete monitor cleanly
     const delRes = await fetch(`${appUrl}/api/monitors/${monitor.id}`, { method: "DELETE" });
     assert.equal(delRes.status, 200);
+  });
+
+  it("sees an outage on an endpoint whose healthy page is still in the page cache", async () => {
+    const url = "https://goes-down.example.com/health";
+    const created = await fetch(`${appUrl}/api/monitors`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Goes down", url, sla_ms: 1500 }),
+    });
+    assert.equal(created.status, 201);
+    const { monitor } = (await created.json()) as { monitor: { id: string } };
+    const check = async () => {
+      const res = await fetch(`${appUrl}/api/monitors/${monitor.id}/check`, { method: "POST" });
+      return ((await res.json()) as { check: { status: string; http_status: number } }).check;
+    };
+
+    try {
+      mockB3iq.state.scrapeMode = "healthy";
+      assert.equal((await check()).http_status, 200);
+      mockB3iq.state.scrapeMode = "outage_502";
+      const down = await check();
+      assert.equal(down.http_status, 502);
+      assert.equal(down.status, "down");
+    } finally {
+      mockB3iq.state.scrapeMode = "healthy";
+      await fetch(`${appUrl}/api/monitors/${monitor.id}`, { method: "DELETE" });
+    }
   });
 
   it("runs full multi-primitive triage, streams live SSE events, cleans up sandbox, and exports postmortem", async () => {
@@ -939,7 +988,9 @@ describe("per-service opt-in watches", () => {
     assert.equal(loadConfig({ AUTO_POLL_INTERVAL_S: "300" }).autoPollIntervalS, 0);
     assert.equal(loadConfig({ AUTO_POLL_INTERVAL_S: "59", MONITOR_TOKEN: token }).autoPollIntervalS, 0);
     assert.equal(loadConfig({ AUTO_POLL_INTERVAL_S: "300s", MONITOR_TOKEN: token }).autoPollIntervalS, 0);
-    assert.doesNotMatch(fs.readFileSync("routines/health-probe.yaml", "utf8"), /cron:|cloudflarestatus/);
+    const probe = fs.readFileSync("routines/health-probe.yaml", "utf8");
+    assert.doesNotMatch(probe, /cron:|cloudflarestatus/);
+    assert.match(probe, /max_age_ms: 0/);
   });
 
   it("requires operator approval for live enrollment and deletion, coalesces checks and keeps failures visible", async () => {
