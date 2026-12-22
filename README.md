@@ -51,7 +51,7 @@ Deploy [b3iq.yaml](./b3iq.yaml). A new live deployment starts empty with manual 
 - Enter the token over HTTPS to start or stop a watch. Choose **Schedule** for a previously saved service. Existing unscheduled services require an explicit opt-in.
 - Each active watch checks while the service runs. A 900-second interval means about 96 checks per day per URL. Live checks and triage use credits.
 
-The operator token protects scheduling and deletion of scheduled services. The dashboard, manual checks, triage and history remain shared. Restrict access to the public service and keep secrets out of monitored URLs and responses.
+The operator token protects scheduling and deletion of scheduled services. The dashboard, manual checks, triage and history remain shared. The app opens with a link you share: run `b3iq app link` for one. To let anyone in, set `access: public` in the manifest, which needs credit on your account. Keep secrets out of monitored URLs and responses.
 
 For a local live run, unset `DEMO_MODE` and set `B3IQ_API_KEY` to a key from [b3iq.org/dashboard/keys](https://b3iq.org/dashboard/keys). Use `HOST=127.0.0.1 DATA_DIR=./data/live npm start` to keep live history separate.
 
