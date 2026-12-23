@@ -45,7 +45,8 @@ services:
       PORT: "8000"
     ports:
       - port: 8000
-        access: public
+        # Opens with a link you share. Use public to let anyone in: that needs credit on your account.
+        access: link
     readiness:
       http:
         port: 8000
