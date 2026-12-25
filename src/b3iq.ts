@@ -126,6 +126,9 @@ export class B3iqClient {
             url,
             formats: ["markdown", "text", "html"],
             only_main_content: false,
+            // A health check must read the endpoint itself. Vision otherwise answers from a copy up to two days old,
+            // so a page that was up at the first check would look up after it went down.
+            max_age_ms: 0,
             timeout_ms: Math.min(this.config.probeTimeoutMs, 25000),
           },
           { timeoutMs: this.config.probeTimeoutMs + 5000 },

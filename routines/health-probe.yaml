@@ -18,6 +18,8 @@ steps:
         - text
         - html
       only_main_content: false
+      # Read the endpoint itself, never a saved copy: this is a health check.
+      max_age_ms: 0
   - id: capture_screenshot
     name: Capture forensic outage screenshot
     uses: render/screenshot@1
